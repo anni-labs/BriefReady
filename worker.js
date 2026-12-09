@@ -129,6 +129,13 @@ async function askGemini(env, prompt) {
 export default {
   async fetch(request, env) {
     const gate = originAllowed(request, env);
+
+    // Typing the Worker's address into a browser tab sends no Origin header. Let that one health check through
+    // (it only says yes/no, it never shows the key). Real use from the page always carries an Origin and is checked below.
+    if (request.method === 'GET' && !request.headers.get('Origin')) {
+      return reply(200, { ok: true, service: 'briefready-proxy', keySet: !!env.GEMINI_API_KEY, originLocked: !!String(env.ALLOWED_ORIGIN || '').trim() }, '');
+    }
+
     if (request.method === 'OPTIONS') return gate.ok ? reply(204, null, gate.header) : reply(403, { ok: false, error: 'origin_not_allowed' }, '');
     if (!gate.ok) return reply(403, { ok: false, error: 'origin_not_allowed' }, '');
 

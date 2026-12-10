@@ -101,7 +101,7 @@ With AI off, nothing leaves the browser. The page keeps your last request in thi
 
 ## AI assistance disclosure
 
-The first version of this code (`words.js`, `rules.js`, `validator.js`, `questions.js`, `app.js`, `site.js`, `api.js`, `worker.js`, `config.js`, `index.html`, `style.css`, `testdata.js`, `tests.js`, `tests.html`) was written with the help of Claude, an AI assistant from Anthropic, using the team's own Round 1 plan as the specification. The starter test requests were also written with that help.
+The first version of this code (`words.js`, `rules.js`, `validator.js`, `questions.js`, `app.js`, `site.js`, `api.js`, `worker.js`, `config.js`, `index.html`, `style.css`, `testdata.js`, `tests.js`, `tests.html`) was written with the help of Claude, an AI assistant from Anthropic, using the team's own Round 1 plan as the specification. The starter test requests were also written with that help. On 10 December the 30 extra test requests were written with the same help, and the word lists and rules in `words.js`, `rules.js` and `validator.js` were improved with it, using only the practice requests.
 
 Team members: add below what you changed or wrote yourselves after that, and keep this section true.
 
@@ -110,9 +110,27 @@ Team members: add below what you changed or wrote yourselves after that, and kee
 - Member 3:
 - Member 4:
 
+## Test results (rules only, AI box unticked)
+
+`testdata.js` holds 42 labelled requests. Every label was written by hand before the requests were run.
+
+| Set | Requests | First run (10 Dec, 04:00) | After improving the word lists (10 Dec) |
+|---|---|---|---|
+| Starter (S01 to S12) | 12 | 130 of 130 checks, 12 of 12 requests | 130 of 130, 12 of 12 |
+| Practice (A01 to A20) | 20 | 180 of 250 checks (72%), 4 of 20 requests | 250 of 250 (100%), 20 of 20 |
+| Held back (H01 to H10) | 10 | 74 of 129 checks (57%), 0 of 10 requests, 2 wrong "Confirmed" | 89 of 129 (69%), 0 of 10, 0 wrong "Confirmed" |
+
+How to read this:
+- The word lists and rules (`words.js`, `rules.js`, `validator.js`) were then improved using only the practice requests, so the practice score is no longer a fair test. It is expected to be 100%.
+- The held-back set was not used for vocabulary. Its score went from 57% to 69%, which is the honest measure of how the rules do on new wording. No held-back request is fully right yet.
+- One fix was made after seeing a held-back request fail: "end of the month" was wrongly Confirmed (H07), so periods like that are now Unclear. That fix is worth 2 of the 15 extra checks, and H07 is no longer a clean test. The other 13 came from patterns found in the practice set.
+- Most remaining misses are a point the rules did not find. The site shows that clause as Not understood instead of guessing.
+- AI mode has not been scored yet. Team: tick "Use AI" on the live site, paste each practice and held-back request, and fill in the result here: _AI mode, practice: __ of 20 fully right. AI mode, held back: __ of 10 fully right._
+
 ## Known limits
 
 - The word lists are small. A phrase the rules do not know is shown as Not understood, not guessed at.
 - Hindi in Devanagari letters is not read yet.
 - The AI step was tested against a pretend Gemini server, not a live key, because the helper that wrote it could not reach Google. Test it with your real key and tell the team what happens.
-- The 12 starter tests were written by the same helper that wrote the rules, so they are easier than real requests. Write your own 30, label them by hand first, and keep 10 held back.
+- The tests were written by the same AI helper that wrote the rules, so they are not fully independent. Each member should add two or three requests of their own, written without looking at the rules.
+- Periods such as "end of the month" are now Unclear, but this was fixed after H07 failed, so H07 is not a clean test. Other loose phrases the word lists do not know are shown as Not understood.

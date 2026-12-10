@@ -33,4 +33,4 @@ Judges can ask any member to explain or demonstrate their own files. Read your f
 - Word lists: vague words, negations, filler, keywords for pages and features, owners ("hum denge"), date cues.
 - `tests.html` compares the tool with labels you wrote by hand. "Wrong Confirmed" is the worst mistake, so it is counted on its own.
 - The fake AI replies prove that invented quotes, flipped negation, greetings and leaked phone numbers are all rejected.
-- Your job now: write 30 requests (10 Hinglish, 10 held back), label them before running, and report the real score.
+- The 30 requests are written (A01 to A20 practice, H01 to H10 held back, labelled before running). The word lists were improved from the practice misses only. Your job now: do NOT change words.js or rules.js to make H01 to H10 pass, run them in AI mode on the live site, fill in the AI scores in the README, and add 2 or 3 requests of your own. To teach a new word, add it to a list in words.js and run tests.html: the starter and practice sets must stay at 100% and the fake AI replies at 14 of 14.

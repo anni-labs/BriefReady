@@ -17,7 +17,7 @@
 
   /* ---------- dates and budgets ---------- */
   var MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-  var NUM = '(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty)';
+  var NUM = '(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|barah|pandrah|bees|tees)';
   var UNIT = '(?:days?|weeks?|months?|din|dino|hafte|hafta|mahine|mahina)';
   var DATE_SOURCES = [
     '\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?' + MONTH + '\\b(?:\\s*,?\\s*\\d{4})?',
@@ -93,6 +93,15 @@
       return true;
     }
     var neg = BR.hasNegation(text);
+    if (neg) {
+      // "Not a blog, just my projects and a contact form": the negation covers what comes before "just", not what comes after it
+      var pivot = /\b(?:just|only|sirf|but|lekin|magar|instead|rather)\b/i.exec(text), negAt = BR.NEGATION_RE.exec(text);
+      if (pivot && negAt && pivot.index > negAt.index) {
+        var head = BR.analyse(text.slice(0, pivot.index)), tail = BR.analyse(text.slice(pivot.index));
+        tail.forEach(function (p) { p.pos += pivot.index; });
+        return head.concat(tail);
+      }
+    }
     var trimmed = text.replace(/^[\s,.;:!?"'()\-–—]+|[\s,.;:!?"'()\-–—]+$/g, '');
 
     // keywords: deliverables, pages, functions, constraints
@@ -108,6 +117,20 @@
       }
     });
 
+    var hasDeliverable = kws.some(function (k) { return k.def.cat === 'deliverable'; });
+    kws.forEach(function (k) {
+      if (k.def.generic) {
+        var name = k.text.replace(/^\w/, function (c) { return c.toUpperCase(); });
+        var asDeliverable = !hasDeliverable && BR.MAKE_VERB_RE.test(text);
+        k.def = { cat: asDeliverable ? 'deliverable' : 'feature', label: name, page: true, web: asDeliverable };
+      } else if (k.def.featureAfter && k.def.featureAfter.test(text.slice(0, k.index))) {
+        k.def = { cat: 'feature', label: k.def.label, re: k.def.re };
+      }
+    });
+
+    // Hindi "definition of done" ("jab tak aap test na kar lo, kaam khatam nahi maana jayega") counts whether or not the clause has a negation
+    var doneHi = BR.DONE_HI_RE.test(text);
+
     if (neg) {
       // a negated clause: what it names is NOT wanted. The quote is the whole clause, so it holds both the negation and the thing.
       var forNow = BR.FOR_NOW_RE.test(text);
@@ -116,6 +139,7 @@
         var name = k.def.withQuote ? k.text.toLowerCase() : k.def.label.toLowerCase();
         pts.push({ category: 'exclusion', meaning: 'No ' + name + (forNow ? ' for now' : ''), quotes: [trimmed], pos: 0 });
       });
+      if (doneHi) pts.push({ category: 'done', meaning: 'Definition of done: ' + trimmed, quotes: [trimmed], pos: 0 });
     } else {
       var deliverable = null;
       kws.forEach(function (k) {
@@ -161,7 +185,7 @@
         }
       }
       // definition of done: the whole clause, so the quote says what must be true
-      if (BR.DONE_RE.test(text)) {
+      if (BR.DONE_RE.test(text) || doneHi) {
         pts.push({ category: 'done', meaning: 'Definition of done: ' + trimmed, quotes: [trimmed], pos: 0 });
       }
       // who provides what
@@ -219,6 +243,12 @@
   }
   function meaningful(seg) { return BR.analyse(BR.redactText(seg)).length > 0; }
 
+  // "wo hum bhej denge", "hum denge": only says who provides something, so it stays with the clause before it
+  function ownerOnly(seg) {
+    var t = seg.trim();
+    return t.split(/\s+/).length <= 5 && (BR.OWNER_CLIENT_RE.test(t) || BR.OWNER_BUILDER_RE.test(t)) && !meaningful(t);
+  }
+
   function subdivide(text, a, b) {
     var piece = text.slice(a, b);
     var re = /(?:\s*,\s*|\s+)(but|lekin|magar|however|though|aur|and)\s+|\s*,\s*/gi, m, segs = [], delims = [], last = 0;
@@ -231,7 +261,7 @@
     var out = [], cur = segs[0];
     for (var i = 1; i < segs.length; i++) {
       var left = text.slice(cur[0], cur[1]), right = text.slice(segs[i][0], segs[i][1]), w = delims[i - 1], split;
-      if (w === ',') split = meaningful(right) || BR.CUE_RE.test(right);
+      if (w === ',') split = (meaningful(right) || BR.CUE_RE.test(right)) && !ownerOnly(right);
       else if (w === 'and' || w === 'aur') {
         split = meaningful(left) && meaningful(right) && BR.CUE_RE.test(right) && (!BR.hasNegation(left) || BR.CUE_RE.test(left));
       } else split = true;

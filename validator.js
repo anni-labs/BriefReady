@@ -107,6 +107,9 @@
       p.quotes.forEach(function (q) { BR.findVague(q).forEach(function (v) { vague.push(v.word); }); });
       if (p.category === 'vague') { p.status = 'unclear'; p.reasons.push('vague wording: the client did not say what they mean'); }
       else if (vague.length) { p.status = 'unclear'; p.reasons.push('contains the vague word “' + vague[0] + '”'); }
+      if (p.category === 'date' && p.status === 'confirmed' && BR.FUZZY_DATE_RE.test(p.quotes.join(' '))) {
+        p.status = 'unclear'; p.reasons.push('a period, not a fixed date: the client did not say which day');
+      }
       if (p.category === 'date' && !p.item && p.status === 'confirmed') p.reasons.push('a date was mentioned, but it is not clear that it is the deadline');
     });
     // two different values for one item (two deadlines, two budgets) make both Unclear

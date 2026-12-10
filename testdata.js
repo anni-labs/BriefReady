@@ -542,6 +542,7 @@
       checklist: { pages: 'missing', deadline: 'confirmed', content: 'missing', done: 'missing', budget: 'missing' },
       notUnderstood: [] },
 
+    /* H07 is no longer a clean held-back test: it showed that "end of the month" was wrongly Confirmed, and that one rule (BR.FUZZY_DATE_RE) was fixed after seeing it. */
     { id: 'H07', lang: 'English', set: 'held-back',
       text: 'Looking for someone to create a 2 minute explainer animation about our app. Script is ready, we will send it. Voiceover in English. Budget is around 30k. Needed before the end of the month.',
       expect: [

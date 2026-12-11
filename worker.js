@@ -10,13 +10,17 @@
      ALLOWED_ORIGIN    (Text, required)     comma-separated allowed origins, e.g. https://yourname.github.io
      ALLOW_DEV_ORIGIN  (Text, optional)     set to "true" only for local/dev testing if ALLOWED_ORIGIN is empty
      GEMINI_MODEL      (Text, optional)     preferred model to try first
+     Check what works:  open <your worker address>/?check=1 in a browser tab. It tries one tiny question per model and never shows the key.
      DAILY_LIMIT       (Text, optional)     max Gemini calls per UTC day when QUOTA_KV is bound (default 500)
      TURNSTILE_SECRET  (Secret, optional)   if set, verifies Turnstile bot token on POST
      RATE_LIMITER      (Binding, optional)  Cloudflare Rate Limiting binding
      QUOTA_KV          (Binding, optional)  Cloudflare KV namespace for persistent rate + daily quota tracking */
 
 const CATEGORIES = ['deliverable', 'feature', 'constraint', 'date', 'budget', 'responsibility', 'exclusion', 'done', 'vague', 'other'];
-const DEFAULT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+// Free-tier models first (checked on Google's pricing page, Dec 2026). The old 2.5 names stay at the end for keys that still have them.
+// gemini-2.0-flash was shut down by Google on 1 June 2026, so it is gone from this list.
+const DEFAULT_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const MAX_MODELS = 8;
 
 const MAX_BODY_BYTES = 40000;
 const MAX_CLAUSES = 80;
@@ -164,8 +168,8 @@ function buildPrompt(clauses) {
   ].join('\n');
 }
 
-async function callGemini(model, key, prompt, asJson, signal) {
-  const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, maxOutputTokens: 8192 } };
+async function callGemini(model, key, prompt, asJson, signal, maxTokens) {
+  const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, maxOutputTokens: maxTokens || 8192 } };
   if (asJson) body.generationConfig.responseMimeType = 'application/json';
   const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal
@@ -179,28 +183,100 @@ async function callGemini(model, key, prompt, asJson, signal) {
   return { status: res.status, text, message };
 }
 
-async function askGemini(env, prompt) {
+/* Shortens a Google error message and makes sure the key can never appear in it. */
+function scrub(text, key) {
+  let t = String(text || '');
+  if (key) t = t.split(key).join('[KEY]');
+  return t.replace(/AIza[\w-]{10,}/g, '[KEY]').replace(/\s+/g, ' ').slice(0, 110);
+}
+
+/* Asks Google which models this key can really use. Used when every name in our list was turned down. */
+async function findModels(key, signal) {
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key }, signal });
+    const data = await res.json();
+    const rank = (n) => (/preview|exp/i.test(n) ? 2 : 0) + (/lite/i.test(n) ? 0 : 1);
+    return (Array.isArray(data.models) ? data.models : [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.indexOf('generateContent') !== -1)
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((n) => /^gemini-[\d.]+-flash/.test(n) && !/tts|image|live|audio|transcribe|embedding|native|omni|robotics|computer/i.test(n))
+      .sort((a, b) => rank(a) - rank(b));
+  } catch (e) { return []; }
+}
+
+function modelOrder(env) {
   const seen = {};
-  const models = [env.GEMINI_MODEL].concat(DEFAULT_MODELS).filter((m) => m && !seen[m] && (seen[m] = true)).slice(0, 3);
+  return [env.GEMINI_MODEL].concat(DEFAULT_MODELS).map((m) => String(m || '').trim()).filter((m) => m && !seen[m] && (seen[m] = true)).slice(0, MAX_MODELS);
+}
+
+/* Tries the models in order. Returns {ok, reply, model} or {ok:false, error, detail}.
+   Error words are short codes the page turns into sentences. detail is a short, key-free trail of what each model answered. */
+async function askGemini(env, prompt) {
+  const key = env.GEMINI_API_KEY;
+  const trail = [];
+  const tried = {};
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
-  let last = 'unavailable';
+  let last = 'upstream';
+  let missing = 0;
+
+  // One model. Returns a final answer, or null to go on with the next model.
+  async function attempt(model) {
+    tried[model] = true;
+    for (const asJson of [true, false]) {
+      let r;
+      try { r = await callGemini(model, key, prompt, asJson, ctl.signal); }
+      catch (e) { if (ctl.signal.aborted) return { ok: false, error: 'timeout' }; last = 'network'; trail.push(model + ' network'); return null; }
+      if (r.status === 200 && r.text) return { ok: true, reply: r.text, model };
+      trail.push(model + ' ' + r.status + (r.message ? ': ' + scrub(r.message, key) : ''));
+      if (r.status === 200) { last = 'empty'; return null; }
+      if ((r.status === 400 || r.status === 401 || r.status === 403) && /api[ _]key/i.test(r.message)) return { ok: false, error: 'key_rejected' };
+      if (r.status === 401) return { ok: false, error: 'key_rejected' };
+      if (r.status === 403) { last = 'key_rejected'; return null; }  // this model is not allowed for this key: try the next one
+      if (r.status === 429) { last = 'busy'; return null; }          // this model is out of free calls: try the next one
+      if (r.status === 404) { last = 'model_missing'; missing++; return null; }
+      if (r.status === 400) { last = 'bad_request'; continue; }      // maybe the JSON setting is not accepted: try once without it
+      last = 'upstream'; return null;
+    }
+    return null;
+  }
+  const fail = (error) => ({ ok: false, error, detail: trail.slice(-6).join(' | ').slice(0, 420) });
+
   try {
-    for (const model of models) {
-      for (const asJson of [true, false]) {
-        let r;
-        try { r = await callGemini(model, env.GEMINI_API_KEY, prompt, asJson, ctl.signal); }
-        catch (e) { if (ctl.signal.aborted) return { ok: false, error: 'timeout' }; last = 'network'; break; }
-        if (r.status === 200 && r.text) return { ok: true, reply: r.text, model };
-        if (r.status === 200) { last = 'empty'; break; }
-        if (r.status === 401 || r.status === 403 || /api key|permission/i.test(r.message)) return { ok: false, error: 'key_rejected' };
-        if (r.status === 429) { last = 'busy'; break; }
-        if (r.status === 404) { last = 'model_missing'; break; }
-        if (r.status === 400) { last = 'bad_request'; continue; }
-        last = 'upstream'; break;
+    for (const model of modelOrder(env)) {
+      const out = await attempt(model);
+      if (out) return out.ok ? out : fail(out.error);
+    }
+    if (missing) {   // our names were turned down: ask Google what this key can use
+      const found = (await findModels(key, ctl.signal)).filter((m) => !tried[m]).slice(0, 3);
+      for (const model of found) {
+        const out = await attempt(model);
+        if (out) return out.ok ? out : fail(out.error);
       }
     }
-    return { ok: false, error: last };
+    return fail(last);
+  } finally { clearTimeout(timer); }
+}
+
+/* GET /?check=1 from a browser tab: tries one tiny question on each model and says which ones work. Shows no key. */
+async function diagnose(env) {
+  const key = env.GEMINI_API_KEY;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
+  const tried = [];
+  let works = null;
+  try {
+    const available = await findModels(key, ctl.signal);
+    const names = modelOrder(env).concat(available.filter((m) => modelOrder(env).indexOf(m) === -1).slice(0, 3));
+    for (const model of names) {
+      let r;
+      try { r = await callGemini(model, key, 'Reply with the single word OK.', false, ctl.signal, 256); }
+      catch (e) { tried.push({ model, status: 'network', note: ctl.signal.aborted ? 'timed out' : 'could not connect' }); if (ctl.signal.aborted) break; continue; }
+      const good = r.status === 200 && !!r.text;
+      tried.push({ model, status: r.status, works: good, note: good ? 'answered' : (scrub(r.message, key) || 'no text came back') });
+      if (good) { works = model; break; }
+    }
+    return { works, tried, available: available.slice(0, 12), hint: works ? 'The AI step can work with model ' + works + '.' : 'No model worked. Read the notes: 404 means the model is not available to this key, 429 means no free calls left, 400 or 403 with "API key" means the key is wrong or restricted.' };
   } finally { clearTimeout(timer); }
 }
 
@@ -210,7 +286,14 @@ export default {
 
     // Browser direct GET health check (no Origin header) returns only configuration status, never secrets.
     if (request.method === 'GET' && !request.headers.get('Origin')) {
-      return reply(200, { ok: true, service: 'briefready-proxy', keySet: !!env.GEMINI_API_KEY, originLocked: gate.locked }, '');
+      const info = { ok: true, service: 'briefready-proxy', keySet: !!env.GEMINI_API_KEY, originLocked: gate.locked };
+      let wantsCheck = false;
+      try { wantsCheck = new URL(request.url).searchParams.get('check') === '1'; } catch (e) { /* no query */ }
+      if (wantsCheck && info.keySet) {
+        if (tooManyInMemory('check:' + (request.headers.get('CF-Connecting-IP') || 'unknown'))) return reply(429, { ok: false, error: 'slow_down' }, '');
+        info.check = await diagnose(env);
+      }
+      return reply(200, info, '');
     }
 
     if (request.method === 'OPTIONS') return gate.ok ? reply(204, null, gate.header) : reply(403, { ok: false, error: gate.error }, '');
@@ -250,6 +333,6 @@ export default {
     const out = await askGemini(env, buildPrompt(clauses));
     if (out.ok) return reply(200, { ok: true, reply: out.reply, model: out.model }, gate.header);
     const status = out.error === 'busy' ? 429 : (out.error === 'timeout' ? 504 : 502);
-    return reply(status, { ok: false, error: out.error }, gate.header);
+    return reply(status, { ok: false, error: out.error, detail: out.detail || '' }, gate.header);
   }
 };

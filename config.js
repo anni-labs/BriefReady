@@ -7,6 +7,6 @@
 (function (root) {
   var BR = root.BR = root.BR || {};
   BR.CONFIG = {
-    workerUrl: 'https://briefready-proxy.anuragpatil036.workers.dev'
+    workerUrl: ''
   };
 })(typeof window !== 'undefined' ? window : globalThis);

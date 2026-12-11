@@ -14,7 +14,7 @@ The idea is a desk at night. The page is ink-black and paper-cream, and colour i
 - **Six checks:** the page pins in place and walks through the six checks one by one as you scroll. The list on the left jumps to any check.
 - **Proof:** big numbers worked out live in the visitor's browser by the same tests as `tests.html`.
 - **Footer:** the team name, with the same letter animation.
-- **Easy to use:** a top bar and a numbered index (01 Try it, 02 How it works, 03 Proof, 04 Tests) reach every part from the first screen. Status is always written in words with an icon and an underline style, never colour alone. All the motion switches off for people who ask their device for less motion, and the page still reads with JavaScript turned off.
+- **Easy to use:** a top bar and a numbered index (01 Try it, 02 How it works, 03 Proof, 04 Coming soon, 05 Tests) reach every part from the first screen. Status is always written in words with an icon and an underline style, never colour alone. All the motion switches off for people who ask their device for less motion, and the page still reads with JavaScript turned off.
 
 ### Fonts (open source, bundled in the `fonts` folder)
 
@@ -110,7 +110,7 @@ Team members: add below what you changed or wrote yourselves after that, and kee
 - Member 3:
 - Member 4:
 
-## Test results (rules only, AI box unticked)
+## Test results for v5 (rules only, AI box unticked). v6 results are at the bottom of this file
 
 `testdata.js` holds 42 labelled requests. Every label was written by hand before the requests were run.
 
@@ -122,7 +122,7 @@ Team members: add below what you changed or wrote yourselves after that, and kee
 
 How to read this:
 - The word lists and rules (`words.js`, `rules.js`, `validator.js`) were then improved using only the practice requests, so the practice score is no longer a fair test. It is expected to be 100%.
-- The held-back set was not used for vocabulary. Its score went from 57% to 69%, which is the honest measure of how the rules do on new wording. No held-back request is fully right yet.
+- In v5 the held-back set was not used for vocabulary, so 57% to 69% was an honest measure. In v6 its failures were read while fixing the rules, so it is no longer a fair test (see the v6 section).
 - One fix was made after seeing a held-back request fail: "end of the month" was wrongly Confirmed (H07), so periods like that are now Unclear. That fix is worth 2 of the 15 extra checks, and H07 is no longer a clean test. The other 13 came from patterns found in the practice set.
 - Most remaining misses are a point the rules did not find. The site shows that clause as Not understood instead of guessing.
 - AI mode has not been scored yet. Team: tick "Use AI" on the live site, paste each practice and held-back request, and fill in the result here: _AI mode, practice: __ of 20 fully right. AI mode, held back: __ of 10 fully right._
@@ -134,3 +134,35 @@ How to read this:
 - The AI step was tested against a pretend Gemini server, not a live key, because the helper that wrote it could not reach Google. Test it with your real key and tell the team what happens.
 - The tests were written by the same AI helper that wrote the rules, so they are not fully independent. Each member should add two or three requests of their own, written without looking at the rules.
 - Periods such as "end of the month" are now Unclear, but this was fixed after H07 failed, so H07 is not a clean test. Other loose phrases the word lists do not know are shown as Not understood.
+
+## v6 results (11 December 2026)
+
+Run `node scripts/ci-test.js` or open `tests.html`. Same code, your v5 versus v6:
+
+| Set | What it is | v5 | v6 |
+|---|---|---|---|
+| Starter (12) and Practice (20) | Used to build the rules | 100% | 100% |
+| Held-back H01 to H10 | Failures were read while fixing v6, so this is **diagnosis data now, not a fair test** | 89 of 129 checks (69%), 0 of 10 requests | 111 of 129 (86%), 4 of 10 |
+| V01 to V12 | Written before the v6 rules, but by the person fixing them, so they lean toward the bugs fixed | 72 of 102 (71%), 4 of 12 | 102 of 102, 12 of 12 |
+| **W01 to W08 (unseen-v6)** | Labelled before the last fixes, run once, nothing tuned afterwards | **51 of 75 (68%), 0 of 8** | **58 of 75 (77%), 1 of 8** |
+| Wrong "Confirmed" | A point that should have been Unclear | 3 | 0 |
+| Fake AI replies caught (incl. 5 prompt-injection cases) | | 14 of 14 | 19 of 19 |
+
+**The honest number is the W row.** Even it is optimistic because it was written by the person who wrote the fixes. Real accuracy needs 50 to 100 requests from people outside the team.
+
+### What v6 changed in the rules
+- "Keep the old logo", "do not touch the member login", "haath mat lagana" are now a constraint (Keep X as it is), not an exclusion such as "No login".
+- "Our designer / our volunteers / hamare volunteers photos bhej denge / we already have" now mean the client provides it (before, "our designer will give the logo" read as the builder providing it).
+- A budget with a ceiling is a budget: "not more than 40,000", "20 hazaar se zyada nahi", "ke andar", "tak". Units hazaar, hajar, hazar added.
+- "Pages: Home, Plans, Contact" is read as a page list and stays in one clause.
+- "We have 3 weeks" and "last date 20 January" are deadlines.
+- A deliverable keeps one describing word: "billing app", "booking website", "invitation video". "dukaan ke liye" is no longer an online store.
+- New vocabulary: software, animation, admission/application forms, works offline, script, songs/music, PDF, "no budget yet".
+
+### Known failures still open (found by W01 to W08, not fixed on purpose)
+- "Admin login" is claimed by the Login keyword first, so the word "admin" is lost.
+- Colour lists ("brown and cream"), "bright", "colourful", "dark theme", "12 slides", "stock photos" are not understood.
+- Verbs such as "book tutors" and "pay inside the app" are not read as features unless the exact keyword appears.
+- "Maine le li hai" and similar are not read as the client providing something.
+- Background-only clauses ("Two or three options please") appear as Not understood.
+- AI mode has still not been scored (see the table above for the empty line to fill in).

@@ -1,4 +1,4 @@
-/* app.js - the screen: paste, review, highlights, checklist, points, Coverage View, brief and questions.
+/* app.js - the screen: paste, review, highlights, readiness, checklist, points, Coverage View, brief, and questions.
    Owner: Member 2 (screens and accessibility), with Member 3 for the review hook.
    Text from the client is only ever put on the page with textContent, never as HTML. */
 (function () {
@@ -17,7 +17,7 @@
   var ADD_TYPES = [
     { v: 'deliverable', label: 'Something to deliver', cat: 'deliverable', ph: 'for example: Website for a bakery' },
     { v: 'page', label: 'A page', cat: 'feature', item: 'pages', ph: 'for example: Menu page' },
-    { v: 'feature', label: 'A feature', cat: 'feature', ph: 'for example: Contact form' },
+    { v: 'feature', label: 'A feature', cat: 'feature', item: 'features', ph: 'for example: Contact form' },
     { v: 'deadline', label: 'Deadline', cat: 'date', item: 'deadline', prefix: 'Deadline: ', ph: 'for example: 20 December' },
     { v: 'budget', label: 'Budget', cat: 'budget', item: 'budget', prefix: 'Budget: ', ph: 'for example: Rs 5000' },
     { v: 'content', label: 'Who writes the page text', cat: 'responsibility', item: 'content', ph: 'for example: Client provides page text' },
@@ -26,12 +26,15 @@
     { v: 'constraint', label: 'Limit or condition', cat: 'constraint', ph: 'for example: Must work on mobile' },
     { v: 'responsibility', label: 'Who does what', cat: 'responsibility', ph: 'for example: Client provides photos' }
   ];
-  var ROW_TO_TYPE = { pages: 'page', deadline: 'deadline', content: 'content', done: 'done', budget: 'budget' };
+  var ROW_TO_TYPE = { pages: 'page', features: 'feature', deadline: 'deadline', content: 'content', done: 'done', budget: 'budget' };
   var ICON = { confirmed: '✓', unclear: '!', missing: '✕', 'not-understood': '?' };
 
   var state = null;
+  var activeReviewId = 0;
+  var activeAbort = null;
+
   function freshState() {
-    return { review: null, edits: { removed: {}, meanings: {}, added: [] }, nextAdd: 1, editingId: null,
+    return { review: null, edits: { removed: {}, meanings: {}, approved: {}, added: [] }, nextAdd: 1, editingId: null,
       briefDirty: false, questionsDirty: false, coverageOpen: false, view: null };
   }
   state = freshState();
@@ -51,8 +54,8 @@
     (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return n;
   }
-  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
-  function say(msg) { var l = $('live'); l.textContent = ''; setTimeout(function () { l.textContent = msg; }, 30); }
+  function clear(n) { if (!n) return; while (n.firstChild) n.removeChild(n.firstChild); }
+  function say(msg) { var l = $('live'); if (!l) return; l.textContent = ''; setTimeout(function () { l.textContent = msg; }, 30); }
   function chip(status) {
     return el('span', { class: 'chip chip-' + status }, [el('span', { class: 'ico', 'aria-hidden': 'true', text: ICON[status] }), BR.STATUS_WORD[status]]);
   }
@@ -64,11 +67,18 @@
     setTimeout(function () { node.classList.remove('flash'); }, 1500);
   }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function isPrivate() { var p = $('private-mode'); return !!(p && p.checked); }
+  function getExtraTerms() {
+    var inp = $('extra-redact');
+    if (!inp || !inp.value.trim()) return [];
+    return inp.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  }
 
-  /* ---------- saving in this browser only ---------- */
+  /* ---------- saving in this browser only (disabled in Private session) ---------- */
   function save() {
+    if (isPrivate()) { wipe(); return; }
     try {
-      var data = { v: 1, draft: $('request').value };
+      var data = { v: 2, draft: $('request').value, extraTerms: $('extra-redact') ? $('extra-redact').value : '' };
       if (state.review) {
         data.reviewed = { text: state.review.text, mode: state.review.mode, ai: state.review.aiRaw || null, model: state.review.aiModel || '', stats: state.review.aiStats || null, sent: state.review.sent || null };
         data.edits = state.edits; data.nextAdd = state.nextAdd;
@@ -79,6 +89,7 @@
     } catch (e) { /* private window or blocked storage: the page works without it */ }
   }
   function load() {
+    if (isPrivate()) return null;
     try {
       var raw = localStorage.getItem(STORE_KEY);
       return raw ? JSON.parse(raw) : null;
@@ -86,31 +97,61 @@
   }
   function wipe() { try { localStorage.removeItem(STORE_KEY); } catch (e) { /* nothing to do */ } }
 
-  /* ---------- reviewing ---------- */
-  /* Member 3's api.js can set BR.reviewHook(text) to return a Promise of a review. Without it, local rules run. */
-  function runReview(text, restore) {
+  /* ---------- pre-send AI payload preview ---------- */
+  function updateAiPreview() {
+    var box = $('ai-preview');
+    if (!box) return;
+    var text = $('request') ? $('request').value : '';
+    if (!text.trim()) {
+      box.textContent = 'Paste a client request above to preview the exact redacted clauses.';
+      return;
+    }
+    if (BR.AI && BR.AI.previewPayload) {
+      var prep = BR.AI.previewPayload(text, getExtraTerms());
+      box.textContent = prep.sentClauses.length
+        ? prep.sentClauses.map(function (c, i) { return (i + 1) + '. ' + c.redacted; }).join('\n')
+        : 'Only greetings/filler detected; nothing would be sent to the AI.';
+    } else {
+      box.textContent = BR.redactText(text, getExtraTerms());
+    }
+  }
+
+  /* ---------- reviewing (race-safe with activeReviewId + AbortController) ---------- */
+  function runReview(text, restore, signal) {
+    var extraTerms = getExtraTerms();
+    var approved = restore && restore.edits ? restore.edits.approved : null;
     return Promise.resolve().then(function () {
-      if (restore && restore.ai) { // an AI review from earlier: rebuild it from the saved points, no new AI call
-        var r = BR.review(text, restore.ai);
+      if (restore && restore.ai) {
+        var r = BR.review(text, restore.ai, { extraTerms: extraTerms, approved: approved });
         r.aiRaw = restore.ai; r.aiModel = restore.model || ''; r.aiStats = restore.stats || null; r.sent = restore.sent || null;
         return r;
       }
-      return BR.reviewHook ? BR.reviewHook(text) : BR.review(text);
-    })
-      .catch(function () { var r = BR.review(text); r.note = 'The AI step failed, so local rules were used instead.'; return r; });
+      return BR.reviewHook ? BR.reviewHook(text, { signal: signal, extraTerms: extraTerms, approved: approved }) : BR.review(text, null, { extraTerms: extraTerms });
+    }).catch(function (e) {
+      if (e && e.error === 'aborted') throw e;
+      var r = BR.review(text, null, { extraTerms: extraTerms });
+      r.note = 'The AI step failed, so local rules were used instead.';
+      return r;
+    });
   }
 
   function startReview(text, restore) {
     var btn = $('review-btn');
+    var myId = ++activeReviewId;
+    if (activeAbort) { try { activeAbort.abort(); } catch (e) { /* ignore */ } }
+    activeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
     btn.disabled = true; btn.textContent = 'Reviewing…';
     say('Reviewing the request.');
-    return runReview(text, restore).then(function (review) {
+    return runReview(text, restore, activeAbort ? activeAbort.signal : undefined).then(function (review) {
+      if (myId !== activeReviewId) return;
       var keep = restore && restore.edits && review.mode === restore.mode;
       state = freshState();
       state.review = review;
       state.coverageOpen = review.notUnderstood.length > 0;
       if (keep) {
-        state.edits = restore.edits; state.nextAdd = restore.nextAdd || 1;
+        state.edits = Object.assign({ removed: {}, meanings: {}, approved: {}, added: [] }, restore.edits);
+        state.nextAdd = restore.nextAdd || 1;
         if (typeof restore.brief === 'string') state.briefDirty = true;
         if (typeof restore.questions === 'string') state.questionsDirty = true;
       }
@@ -120,15 +161,24 @@
         say('Review finished. ' + plural(state.view.points.length, 'point', 'points') + ' found.');
         $('results').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
       }
-    }).catch(function (e) { if (window.console) console.error(e); })
-      .then(function () { btn.disabled = false; btn.textContent = 'Review request'; });
+    }).catch(function (e) {
+      if (e && e.error === 'aborted') return;
+      if (myId !== activeReviewId) return;
+      if (window.console) console.error(e);
+    }).then(function () {
+      if (myId === activeReviewId) {
+        btn.disabled = false; btn.textContent = 'Review request';
+        activeAbort = null;
+      }
+    });
   }
 
   /* ---------- rendering ---------- */
   function renderAll(restore) {
     var view = state.view = BR.makeView(state.review, state.edits);
-    renderMode(); renderAiInfo(); renderSummary(view); renderRequest(view); renderChecklist(view); renderPoints(view);
+    renderMode(); renderAiInfo(); renderSummary(view); renderRequest(view); renderReadiness(view); renderChecklist(view); renderPoints(view);
     renderCoverage(view); renderBrief(view, restore); renderQuestions(view, restore);
+    updateAiPreview();
     save();
   }
 
@@ -136,7 +186,7 @@
     var m = $('mode'), r = state.review, ai = r && r.mode === 'ai';
     m.textContent = ai ? 'AI on, every point checked by code' : 'Local rules mode';
     m.className = 'mode' + (ai ? ' ai' : '');
-    m.title = ai ? 'An AI proposed the points. Code checked every quote and decided every label.' : 'Everything is checked inside your browser in this mode. Nothing is sent anywhere.';
+    m.title = ai ? 'An AI proposed the points. Code checked every quote, meaning support, and label.' : 'Everything is checked inside your browser in this mode. Nothing is sent anywhere.';
     var n = $('notice');
     if (r && r.note) { n.textContent = r.note; n.hidden = false; } else { n.hidden = true; }
   }
@@ -165,11 +215,50 @@
         el('span', { class: 'lab' }, [el('span', { 'aria-hidden': 'true', text: ICON[t[0]] + ' ' }), BR.STATUS_WORD[t[0]]])
       ]));
     });
-    var red = BR.redactText(view.text);
-    var ph = (red.match(/\[PHONE\]/g) || []).length, em = (red.match(/\[EMAIL\]/g) || []).length, ln = (red.match(/\[LINK\]/g) || []).length;
-    $('redaction').textContent = (ph + em + ln)
-      ? 'Hidden before checking: ' + [ph && plural(ph, 'phone number', 'phone numbers'), em && plural(em, 'email', 'emails'), ln && plural(ln, 'link', 'links')].filter(Boolean).join(', ') + '.'
-      : 'No phone numbers, emails or links were found in the request.';
+    var red = BR.redactText(view.text, getExtraTerms());
+    var ph = (red.match(/\[PHONE\]/g) || []).length;
+    var em = (red.match(/\[EMAIL\]/g) || []).length;
+    var ln = (red.match(/\[LINK\]/g) || []).length;
+    var sec = (red.match(/\[SECRET\]/g) || []).length;
+    var ids = (red.match(/\[ID\]/g) || []).length;
+    var adr = (red.match(/\[ADDRESS\]/g) || []).length;
+    var hid = (red.match(/\[HIDDEN\]/g) || []).length;
+    var totalHidden = ph + em + ln + sec + ids + adr + hid;
+    $('redaction').textContent = totalHidden
+      ? 'Hidden before checking: ' + [
+          ph && plural(ph, 'phone number', 'phone numbers'),
+          em && plural(em, 'email', 'emails'),
+          ln && plural(ln, 'link', 'links'),
+          sec && plural(sec, 'secret/key', 'secrets/keys'),
+          ids && plural(ids, 'ID/card number', 'ID/card numbers'),
+          adr && plural(adr, 'address', 'addresses'),
+          hid && plural(hid, 'custom word', 'custom words')
+        ].filter(Boolean).join(', ') + '.'
+      : 'No phone numbers, emails, links, or secrets were found in the request.';
+  }
+
+  function renderReadiness(view) {
+    var box = $('readiness');
+    if (!box) return;
+    clear(box);
+    var r = view.readiness || (BR.readinessScore ? BR.readinessScore(view.checklist) : null);
+    if (!r) return;
+    var statusCls = r.percent === 100 ? 'ready' : (r.percent >= 50 ? 'mid' : 'low');
+    box.className = 'readiness readiness-' + statusCls;
+    box.appendChild(el('div', { class: 'readiness-top' }, [
+      el('div', { class: 'readiness-score' }, [
+        el('strong', { class: 'readiness-pct', text: r.percent + '%' }),
+        el('span', { class: 'readiness-word', text: 'Ready' })
+      ]),
+      el('div', { class: 'readiness-copy' }, [
+        el('p', { class: 'readiness-title', text: r.label + ' — ' + r.confirmed + ' of ' + r.total + ' key decisions confirmed' }),
+        el('p', { class: 'hint', text: r.remaining ? plural(r.remaining, 'decision', 'decisions') + ' remaining before the brief is complete.' : 'All applicable brief dimensions are confirmed.' })
+      ])
+    ]));
+    var bar = el('div', { class: 'readiness-bar', role: 'progressbar', 'aria-valuenow': String(r.percent), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': 'Brief readiness score' }, [
+      el('span', { class: 'readiness-fill', style: 'width:' + r.percent + '%' })
+    ]);
+    box.appendChild(bar);
   }
 
   /* The request with highlights. Every character gets the strongest status that covers it. */
@@ -250,6 +339,8 @@
     if (mine) head.push(el('span', { class: 'badge', text: 'Added by you' }));
     if (p.edited) head.push(el('span', { class: 'badge', text: 'Wording edited' }));
     if (p.source === 'ai') head.push(el('span', { class: 'badge', text: 'Proposed by AI, checked by code' }));
+    if (p.approvedByUser) head.push(el('span', { class: 'badge', text: 'Confirmed by you' }));
+    if (p.repeats > 1) head.push(el('span', { class: 'badge', text: 'Mentioned ' + p.repeats + ' times', title: 'The client said this in more than one sentence. It is shown once.' }));
     var body = [el('div', { class: 'pt-head' }, head)];
 
     if (state.editingId === p.id && !removed) {
@@ -271,6 +362,11 @@
       if (removed) {
         acts.push(el('button', { type: 'button', class: 'btn small', onclick: function () { delete state.edits.removed[p.id]; renderAll(); say('Restored: ' + p.meaning); focusSoon('card-' + p.id); } }, ['Restore']));
       } else {
+        if (p.source === 'ai' && p.needsApproval && p.status === 'unclear') {
+          acts.push(el('button', { type: 'button', class: 'btn small primary', onclick: function () {
+            state.edits.approved[p.id] = true; renderAll(); say('Confirmed: ' + p.meaning); focusSoon('card-' + p.id);
+          } }, ['Confirm meaning']));
+        }
         if (!mine) acts.push(el('button', { type: 'button', class: 'btn small', onclick: function () { showPointInRequest(p.id); } }, ['Show in request']));
         acts.push(el('button', { type: 'button', id: 'edit-' + p.id, class: 'btn small', onclick: function () { state.editingId = p.id; renderPoints(state.view); focusSoon('edit-input'); } }, ['Edit wording']));
         acts.push(el('button', { type: 'button', class: 'btn small', onclick: function () { rejectPoint(p); } }, ['Reject']));
@@ -287,7 +383,10 @@
     if (v) {
       if (p.source === 'user') {
         state.edits.added.forEach(function (a) { if (a.id === p.id) a.meaning = v; });
-      } else { state.edits.meanings[p.id] = v; }
+      } else {
+        state.edits.meanings[p.id] = v;
+        state.edits.approved[p.id] = true;
+      }
     }
     renderAll(); focusSoon('edit-' + p.id); say('Wording saved.');
   }
@@ -391,7 +490,7 @@
   function init() {
     var req = $('request');
     EXAMPLES.forEach(function (ex) {
-      $('examples').appendChild(el('button', { type: 'button', class: 'btn small', onclick: function () { req.value = ex.text; updateCount(); $('request-error').hidden = true; startReview(ex.text); } }, [ex.label]));
+      $('examples').appendChild(el('button', { type: 'button', class: 'btn small', onclick: function () { req.value = ex.text; updateCount(); updateAiPreview(); $('request-error').hidden = true; startReview(ex.text); } }, [ex.label]));
     });
     ADD_TYPES.forEach(function (t) { $('add-type').appendChild(el('option', { value: t.v, text: t.label })); });
     syncPlaceholder();
@@ -399,7 +498,24 @@
 
     function updateCount() { $('count').textContent = req.value.length + ' / ' + MAX_CHARS; }
     var timer = null;
-    req.addEventListener('input', function () { updateCount(); clearTimeout(timer); timer = setTimeout(save, 400); });
+    req.addEventListener('input', function () { updateCount(); updateAiPreview(); clearTimeout(timer); timer = setTimeout(save, 400); });
+    if ($('extra-redact')) {
+      $('extra-redact').addEventListener('input', function () { updateAiPreview(); clearTimeout(timer); timer = setTimeout(save, 400); });
+    }
+    if ($('ai-preview-details')) {
+      $('ai-preview-details').addEventListener('toggle', function () { if ($('ai-preview-details').open) updateAiPreview(); });
+    }
+    if ($('private-mode')) {
+      $('private-mode').addEventListener('change', function () {
+        if (isPrivate()) {
+          wipe();
+          say('Private session on. Nothing is saved in this browser.');
+        } else {
+          save();
+          say('Private session off. Draft saving resumed.');
+        }
+      });
+    }
     req.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('paste-form').requestSubmit ? $('paste-form').requestSubmit() : $('review-btn').click(); } });
 
     $('paste-form').addEventListener('submit', function (e) {
@@ -411,10 +527,22 @@
       startReview(text);
     });
     $('clear-btn').addEventListener('click', function () {
-      req.value = ''; updateCount(); state = freshState(); wipe();
+      activeReviewId++;
+      if (activeAbort) { try { activeAbort.abort(); } catch (e) { /* ignore */ } activeAbort = null; }
+      var btn = $('review-btn'); btn.disabled = false; btn.textContent = 'Review request';
+      req.value = ''; if ($('extra-redact')) $('extra-redact').value = '';
+      updateCount(); updateAiPreview(); state = freshState(); wipe();
       $('results').hidden = true; $('request-error').hidden = true; $('brief').value = ''; $('questions').value = '';
+      if ($('client-reply')) $('client-reply').value = '';
+      if ($('reply-status')) $('reply-status').hidden = true;
       say('Everything was cleared from this page and from this browser.'); req.focus();
     });
+    if ($('new-request')) {
+      $('new-request').addEventListener('click', function () {
+        $('paste').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+        req.focus();
+      });
+    }
 
     $('add-form').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -428,6 +556,30 @@
       renderAll(); say('Added: ' + meaning); $('add-text').focus();
     });
 
+    if ($('reply-form')) {
+      $('reply-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!state.view || !BR.applyClientAnswers) return;
+        var replyText = $('client-reply').value.trim();
+        var st = $('reply-status');
+        if (!replyText) { st.textContent = 'Paste the client reply first (for example: 1B, 2A).'; st.hidden = false; $('client-reply').focus(); return; }
+        var res = BR.applyClientAnswers(state.view, replyText, state.nextAdd);
+        if (!res.appliedCount) {
+          st.textContent = 'Could not match numbered answers (like 1B, 2A). Check the question numbers above.';
+          st.hidden = false;
+          return;
+        }
+        res.removeIds.forEach(function (id) { state.edits.removed[id] = true; });
+        res.added.forEach(function (pt) { state.edits.added.push(pt); });
+        state.nextAdd = res.nextAdd;
+        $('client-reply').value = '';
+        st.textContent = 'Applied ' + plural(res.appliedCount, 'answer', 'answers') + ' to the brief and readiness score.';
+        st.hidden = false;
+        renderAll();
+        say(st.textContent);
+      });
+    }
+
     $('brief').addEventListener('input', function () { state.briefDirty = true; $('brief-note').hidden = !state.view || $('brief').value === BR.buildBrief(state.view); save(); });
     $('questions').addEventListener('input', function () { state.questionsDirty = true; $('copy-questions').disabled = !$('questions').value.trim(); save(); });
     $('brief-rebuild').addEventListener('click', function () { state.briefDirty = false; renderBrief(state.view); save(); say('Brief rebuilt from the points.'); });
@@ -436,10 +588,11 @@
     $('copy-questions').addEventListener('click', function () { copyFrom('questions', $('copy-questions'), 'Questions'); });
     $('coverage-details').addEventListener('toggle', function () { state.coverageOpen = $('coverage-details').open; });
 
-    // bring back the last session from this browser
+    // bring back the last session from this browser (unless private session is enabled)
     var saved = load();
     if (saved && typeof saved.draft === 'string') { req.value = saved.draft; }
-    updateCount();
+    if (saved && typeof saved.extraTerms === 'string' && $('extra-redact')) { $('extra-redact').value = saved.extraTerms; }
+    updateCount(); updateAiPreview();
     if (saved && saved.reviewed && typeof saved.reviewed.text === 'string' && saved.reviewed.mode === 'rules') {
       startReview(saved.reviewed.text, { edits: saved.edits, nextAdd: saved.nextAdd, mode: 'rules', brief: saved.brief, questions: saved.questions });
     } else if (saved && saved.reviewed && saved.reviewed.mode === 'ai' && Array.isArray(saved.reviewed.ai)) {

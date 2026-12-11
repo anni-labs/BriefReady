@@ -1,0 +1,23 @@
+name = "briefready-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Replace with your exact GitHub Pages / production origin (comma-separated if multiple)
+ALLOWED_ORIGIN = "https://anni-labs.github.io"
+DAILY_LIMIT = "500"
+
+# Set GEMINI_API_KEY (and optional TURNSTILE_SECRET) via:
+#   wrangler secret put GEMINI_API_KEY
+
+# Recommended: bind a persistent KV namespace for per-IP rate limiting + daily quota
+# [[kv_namespaces]]
+# binding = "QUOTA_KV"
+# id = "<your-kv-namespace-id>"
+
+# Recommended: bind Cloudflare Rate Limiting (8 requests / 60s per key)
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+# simple = { limit = 8, period = 60 }

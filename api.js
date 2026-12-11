@@ -2,10 +2,10 @@
    Owner: Member 3 (AI connection and questions).
 
    The flow when "Use AI" is ticked:
-     1. Code splits the request into clauses and hides phone numbers, emails and links (rules.js).
-     2. Only the hidden-details clauses are sent to our serverless function (worker.js), which asks Gemini.
-     3. The reply goes through the same checks as every other point (validator.js): format, exact quotes, negation, labels.
-     4. Code adds its own vague-word flags, so a word the AI forgot is still flagged.
+     1. Code splits the request into clauses with sensitive details masked first (rules.js).
+     2. Only the redacted non-filler clauses are sent to our serverless function (worker.js), which asks Gemini.
+     3. The reply goes through the same checks as every other point (validator.js): format, exact quotes, support, negation, labels.
+     4. Code merges local-rule findings at the requirement level so AI never drops requirements inside a multi-point clause.
      5. If anything fails, local rules mode runs instead. The page never ends up empty. */
 (function (root) {
   var BR = root.BR = root.BR || {};
@@ -19,7 +19,10 @@
     key_rejected: 'The AI server could not use its key, so local rules were used instead.',
     no_key: 'The AI server has no key yet, so local rules were used instead.',
     origin_not_allowed: 'The AI server does not accept requests from this address, so local rules were used instead.',
+    origin_not_configured: 'The AI server has not configured ALLOWED_ORIGIN yet, so local rules were used instead.',
     slow_down: 'Too many requests in a minute, so local rules were used instead. Wait a little before using AI again.',
+    daily_limit: 'The daily AI quota was reached, so local rules were used instead.',
+    bot_check_failed: 'The bot check did not pass, so local rules were used instead.',
     network: 'The AI could not be reached, so local rules were used instead.',
     bad_format: 'The AI reply was not in the right format, so local rules were used instead.',
     nothing_usable: 'Nothing the AI said passed the checks, so local rules were used instead.',
@@ -32,8 +35,14 @@
     return !!(box && box.checked && !box.disabled && AI.configured());
   };
 
-  function post(url, payload) {
+  function post(url, payload, externalSignal) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var abortedExternally = false;
+    var onExternalAbort = function () { abortedExternally = true; if (ctl) ctl.abort(); };
+    if (externalSignal) {
+      if (externalSignal.aborted) { onExternalAbort(); }
+      else if (externalSignal.addEventListener) externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, CALL_TIMEOUT_MS);
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit' })
@@ -41,36 +50,94 @@
         return res.json().then(function (d) { return d; }, function () { return { ok: false, error: 'bad_format' }; })
           .then(function (d) { d = d || {}; d.httpStatus = res.status; return d; });
       })
-      .then(function (d) { clearTimeout(timer); return d; }, function (e) { clearTimeout(timer); throw { error: ctl && ctl.signal.aborted ? 'timeout' : 'network', cause: e }; });
+      .then(function (d) {
+        clearTimeout(timer);
+        if (externalSignal && externalSignal.removeEventListener) externalSignal.removeEventListener('abort', onExternalAbort);
+        return d;
+      }, function (e) {
+        clearTimeout(timer);
+        if (externalSignal && externalSignal.removeEventListener) externalSignal.removeEventListener('abort', onExternalAbort);
+        if (abortedExternally) throw { error: 'aborted', cause: e };
+        throw { error: ctl && ctl.signal.aborted ? 'timeout' : 'network', cause: e };
+      });
   }
 
-  /* Code adds two things to the AI's points:
-     1. its own vague-word flags and hidden-contact notes, always, so a word the AI forgot is still flagged;
-     2. the rules' points for any clause where no AI point survived the checks, so the AI can only add understanding, never lose it.
-     Everything added here goes through the same checks as the AI's points. */
+  function quoteOverlap(a, b) {
+    var qa = BR.normalize((a.quotes || []).join(' '));
+    var qb = BR.normalize((b.quotes || []).join(' '));
+    if (!qa || !qb) return false;
+    return qa === qb || qa.indexOf(qb) !== -1 || qb.indexOf(qa) !== -1;
+  }
+
+  function sameRequirement(aiPt, localPt, clauseText) {
+    if (aiPt.clause !== localPt.clause) return false;
+    // If the AI already classified a phrase as an exclusion, do not let local rules re-add it as a positive item
+    if (aiPt.category === 'exclusion' && localPt.category !== 'exclusion' && localPt.category !== 'vague' && quoteOverlap(aiPt, localPt)) {
+      return true;
+    }
+    if (aiPt.category === localPt.category) {
+      if (quoteOverlap(aiPt, localPt)) return true;
+      var itemA = BR.itemOf ? BR.itemOf(aiPt, clauseText) : null;
+      var itemB = BR.itemOf ? BR.itemOf(localPt, clauseText) : null;
+      if (itemA && itemA === itemB && (itemA === 'deadline' || itemA === 'budget' || itemA === 'done' || itemA === 'content')) return true;
+      if (BR.normalize(aiPt.meaning) === BR.normalize(localPt.meaning)) return true;
+    }
+    return false;
+  }
+
+  /* Merge AI points with local-rule points per requirement (never suppress an entire clause). */
   AI.mergeCodeFlags = function (aiPoints, clauses) {
-    var covered = {};
-    BR.validate(clauses, aiPoints).verified.forEach(function (p) { if (p.category !== 'vague' && p.category !== 'other') covered[p.clause] = true; });
+    var verifiedAi = BR.validate(clauses, aiPoints).verified;
     var out = aiPoints.slice();
     BR.localPoints(clauses).forEach(function (lp) {
-      var flag = lp.category === 'vague' || (lp.category === 'other' && /^\[(?:PHONE|EMAIL|LINK)\]$/.test(lp.quotes[0]));
-      if (!flag && covered[lp.clause]) return;
-      var dup = aiPoints.some(function (a) { return a.clause === lp.clause && a.category === lp.category && BR.normalize(a.quotes[0]) === BR.normalize(lp.quotes[0]); });
+      var cl = clauses[lp.clause - 1];
+      var clauseText = cl ? cl.redacted : '';
+      var dup = verifiedAi.some(function (ap) { return sameRequirement(ap, lp, clauseText); }) ||
+        aiPoints.some(function (ap) { return ap.clause === lp.clause && ap.category === lp.category && quoteOverlap(ap, lp); });
       if (!dup) out.push(lp);
     });
     return out;
   };
 
   function clean(points) {
-    return points.map(function (p) { return { clause: p.clause, category: p.category, meaning: p.meaning, quotes: p.quotes.slice(), source: p.source, group: p.group }; });
+    return points.map(function (p) {
+      return { clause: p.clause, category: p.category, meaning: p.meaning, quotes: p.quotes.slice(), source: p.source, group: p.group, needsApproval: !!p.needsApproval };
+    });
   }
 
+  /* Preview exact redacted non-filler clauses that will leave the browser when Use AI is on. */
+  AI.previewPayload = function (text, extraTerms) {
+    var clauses = BR.splitClauses(text, extraTerms);
+    var sent = clauses.filter(function (c) { return !BR.isFiller(c.text); });
+    var joined = sent.map(function (c) { return c.redacted; }).join('\n');
+    return {
+      allClauses: clauses,
+      sentClauses: sent,
+      payload: { clauses: sent.map(function (c) { return { text: c.redacted }; }) },
+      counts: {
+        phone: (joined.match(/\[PHONE\]/g) || []).length,
+        email: (joined.match(/\[EMAIL\]/g) || []).length,
+        link: (joined.match(/\[LINK\]/g) || []).length,
+        secret: (joined.match(/\[SECRET\]/g) || []).length,
+        id: (joined.match(/\[ID\]/g) || []).length,
+        address: (joined.match(/\[ADDRESS\]/g) || []).length,
+        hidden: (joined.match(/\[HIDDEN\]/g) || []).length
+      }
+    };
+  };
+
   /* Turns an AI reply (already received) into a review. Used by the page and by the tests. */
-  AI.reviewFromReply = function (text, clauses, replyText, model) {
+  AI.reviewFromReply = function (text, clauses, replyText, model, clauseMap, opts) {
     var parsed = BR.parseAiReply(replyText);
     if (!parsed.ok) return { error: 'bad_format', detail: parsed.error };
+    if (Array.isArray(clauseMap) && clauseMap.length) {
+      parsed.points.forEach(function (p) {
+        if (p.clause >= 1 && p.clause <= clauseMap.length) p.clause = clauseMap[p.clause - 1];
+        else p.clause = -1;
+      });
+    }
     var merged = AI.mergeCodeFlags(parsed.points, clauses);
-    var review = BR.review(text, merged);
+    var review = BR.review(text, merged, opts);
     var fromAi = review.rejected.filter(function (r) { return r.point.source === 'ai'; }).length;
     var keptAi = review.points.filter(function (p) { return p.source === 'ai'; }).length;
     if (parsed.points.length && !keptAi) return { error: 'nothing_usable' };
@@ -81,24 +148,28 @@
   };
 
   /* The hook app.js calls for every review. */
-  BR.reviewHook = function (text) {
-    if (!AI.enabled()) return BR.review(text);
-    var clauses = BR.splitClauses(text);
-    var sent = clauses.filter(function (c) { return !BR.isFiller(c.text); });
+  BR.reviewHook = function (text, opts) {
+    opts = opts || {};
+    if (!AI.enabled()) return BR.review(text, null, opts);
+    var prep = AI.previewPayload(text, opts.extraTerms);
+    var sent = prep.sentClauses;
     function fallback(code) {
-      var r = BR.review(text);
+      var r = BR.review(text, null, opts);
       r.note = AI.NOTES[code] || AI.NOTES['default'];
       return r;
     }
-    if (!sent.length) return BR.review(text);
-    var payload = { clauses: clauses.map(function (c) { return { text: c.redacted }; }) };
-    return post(BR.CONFIG.workerUrl, payload).then(function (data) {
+    if (!sent.length) return BR.review(text, null, opts);
+    var clauseMap = sent.map(function (c) { return c.id; });
+    return post(BR.CONFIG.workerUrl, prep.payload, opts.signal).then(function (data) {
       if (!data.ok || typeof data.reply !== 'string') return fallback(data.error);
-      var res = AI.reviewFromReply(text, clauses, data.reply, data.model);
+      var res = AI.reviewFromReply(text, prep.allClauses, data.reply, data.model, clauseMap, opts);
       if (res.error) return fallback(res.error);
-      res.review.sent = clauses.map(function (c) { return c.redacted; });
+      res.review.sent = sent.map(function (c) { return c.redacted; });
       return res.review;
-    }, function (e) { return fallback(e && e.error); });
+    }, function (e) {
+      if (e && e.error === 'aborted') throw e;
+      return fallback(e && e.error);
+    });
   };
 
   /* ---------- the little panel under the paste box ---------- */
@@ -110,8 +181,15 @@
       status.textContent = 'AI is not connected on this site yet, so local rules mode is used.';
       return;
     }
-    try { box.checked = localStorage.getItem(PREF_KEY) === 'on'; } catch (e) { /* storage blocked: stays off */ }
-    box.addEventListener('change', function () { try { localStorage.setItem(PREF_KEY, box.checked ? 'on' : 'off'); } catch (e) { /* fine */ } });
+    try {
+      var priv = document.getElementById('private-mode');
+      if (!priv || !priv.checked) box.checked = localStorage.getItem(PREF_KEY) === 'on';
+    } catch (e) { /* storage blocked: stays off */ }
+    box.addEventListener('change', function () {
+      var priv = document.getElementById('private-mode');
+      if (priv && priv.checked) return;
+      try { localStorage.setItem(PREF_KEY, box.checked ? 'on' : 'off'); } catch (e) { /* fine */ }
+    });
     status.textContent = 'Checking the AI server…';
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
@@ -119,7 +197,10 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         clearTimeout(timer);
-        status.textContent = d && d.ok && d.keySet ? 'The AI server is ready.' : 'The AI server answered but has no key yet. Local rules will be used.';
+        if (!d || !d.ok) status.textContent = 'The AI server returned an error. Local rules will be used.';
+        else if (!d.keySet) status.textContent = 'The AI server answered but has no key yet. Local rules will be used.';
+        else if (!d.originLocked) status.textContent = 'The AI server has not set ALLOWED_ORIGIN yet. Local rules will be used.';
+        else status.textContent = 'The AI server is ready.';
       })
       .catch(function () {
         clearTimeout(timer);

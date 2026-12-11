@@ -299,6 +299,22 @@ label { display: block; font-weight: 600; margin: 12px 0 4px; font-size: .92rem;
 
 .ai-panel { border: 1px solid var(--line); border-radius: 10px; padding: 8px 16px 12px; margin: 0 0 16px; background: var(--field); }
 .ai-panel legend { font-family: var(--mono); font-weight: 700; padding: 0 8px; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; }
+.extra-redact { display: grid; gap: 4px; margin: 8px 0 12px; }
+.readiness { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0 4px; background: var(--field); display: grid; gap: 10px; }
+.readiness-top { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.readiness-score { display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+.readiness-pct { font-family: var(--display); font-size: 1.7rem; font-weight: 800; line-height: 1; }
+.readiness-ready .readiness-pct { color: var(--ok-ink); }
+.readiness-mid .readiness-pct { color: var(--warn-ink); }
+.readiness-low .readiness-pct { color: var(--bad-ink); }
+.readiness-word { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.readiness-copy { flex: 1; min-width: 200px; }
+.readiness-title { margin: 0 0 2px; font-weight: 800; }
+.readiness-copy .hint { margin: 0; }
+.readiness-bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.readiness-fill { display: block; height: 100%; border-radius: 999px; transition: width .25s ease; background: var(--bad); }
+.readiness-mid .readiness-fill { background: var(--warn); }
+.readiness-ready .readiness-fill { background: var(--ok); }
 .check { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 4px 0; cursor: pointer; min-height: 32px; }
 .check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .sent { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: .82rem; margin: 8px 0 0; }
@@ -469,9 +485,6 @@ summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 }
 
 .ch-after-wrap { padding: 0 0 clamp(56px, 9vw, 110px); }
-.limits { padding: clamp(20px, 3vw, 32px); margin-top: clamp(28px, 4vw, 48px); }
-.limits h3 { margin-bottom: 4px; }
-.limits li { color: var(--muted); }
 .three { list-style: none; margin: clamp(28px, 4vw, 48px) 0 0; padding: 0; display: grid; gap: 0; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); border-top: 1px solid var(--line); counter-reset: s; }
 .three li { counter-increment: s; padding: 22px 22px 24px 0; }
 .three li::before { content: "0" counter(s); display: block; font-family: var(--mono); font-size: .8rem; letter-spacing: .12em; color: var(--muted); margin-bottom: 10px; }
@@ -520,3 +533,16 @@ summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
   .stat { flex-direction: column; gap: 4px; align-items: flex-start; padding: 12px 14px; }
   .stat .num { font-size: 2rem; }
 }
+
+/* ---- coming soon ---- */
+.soon-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.soon-card { background: var(--surface); border: 1px dashed var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 10px; align-content: start; }
+.soon-card h3 { margin: 0; font-family: var(--sans); font-size: 1.08rem; color: var(--ink); }
+.soon-card p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.55; }
+.soon-top { display: flex; gap: 8px; flex-wrap: wrap; }
+.soon-tag, .soon-opt { font-family: var(--mono); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; padding: 2px 9px; border-radius: 6px; }
+.soon-tag { background: var(--warn-bg); color: var(--warn-ink); }
+.soon-opt { background: var(--grey-bg); color: var(--grey-ink); }
+.soon-more { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 22px 0 0; }
+.soon-lead { color: var(--muted); font-size: .95rem; margin-right: 4px; }
+.soon-chip { border: 1px dashed var(--line); border-radius: 999px; padding: 4px 12px; font-size: .88rem; color: var(--ink); }

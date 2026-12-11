@@ -44,6 +44,7 @@
       <a href="#try">Try it</a>
       <a href="#how">How it works</a>
       <a href="#proof">Proof</a>
+      <a href="#soon">Coming soon</a>
       <a href="tests.html">Tests</a>
     </nav>
     <div class="nav-tools">
@@ -91,7 +92,8 @@
             <li><a href="#try"><span>01</span> Try it</a></li>
             <li><a href="#how"><span>02</span> How it works</a></li>
             <li><a href="#proof"><span>03</span> Proof</a></li>
-            <li><a href="tests.html"><span>04</span> Tests</a></li>
+            <li><a href="#soon"><span>04</span> Coming soon</a></li>
+            <li><a href="tests.html"><span>05</span> Tests</a></li>
           </ol>
         </div>
 
@@ -146,21 +148,30 @@
           <label for="request" class="sr-only">Client request</label>
           <textarea id="request" rows="6" maxlength="6000" placeholder="Paste a message from a client here. English, Hindi or a mix (Hinglish) is fine." aria-describedby="privacy request-error"></textarea>
           <div class="row between">
-            <p id="privacy" class="hint">Phone numbers, emails and links are hidden before anything is checked. Nothing you paste is stored on a server. With AI off, nothing leaves this browser.</p>
+            <p id="privacy" class="hint">Phone numbers, emails, links, API keys, and IDs are hidden before splitting. With AI off, nothing leaves this browser.</p>
             <p id="count" class="hint count" aria-live="off">0 / 6000</p>
+          </div>
+          <label class="check" for="private-mode"><input type="checkbox" id="private-mode"> Private session (do not save anything in this browser)</label>
+          <div class="extra-redact">
+            <label for="extra-redact" class="hint">Optional: extra names or confidential words to hide before checking (comma-separated)</label>
+            <input id="extra-redact" type="text" maxlength="240" placeholder="for example: Rohan, Acme Corp, Project Phoenix" autocomplete="off">
           </div>
           <p id="request-error" class="error" role="alert" hidden></p>
           <fieldset id="ai-panel" class="ai-panel">
             <legend>AI help (optional)</legend>
             <label class="check" for="use-ai"><input type="checkbox" id="use-ai"> Use AI to help read this request</label>
             <p id="ai-status" class="hint" role="status">Local rules mode is on.</p>
+            <details id="ai-preview-details" class="sub flush">
+              <summary>Preview exactly what will be sent to AI</summary>
+              <pre id="ai-preview" class="sent">Paste a client request above to preview the exact redacted clauses.</pre>
+            </details>
             <details class="sub flush">
               <summary>What is sent, and where?</summary>
               <ul class="how-list">
-                <li>Only the version with phone numbers, emails and links hidden is sent, cut into numbered parts.</li>
+                <li>Only non-greeting clauses with phone numbers, emails, links, keys, IDs, and custom words hidden are sent.</li>
                 <li>It goes through our own small server to Google Gemini. The server keeps the key private and stores nothing.</li>
                 <li>On Google's free plan, what is sent can be used to improve Google's products. Do not paste private or sensitive details. Use invented requests when testing.</li>
-                <li>The AI only suggests points with exact quotes. Code checks every quote and decides every label. If the AI fails, local rules run instead.</li>
+                <li>The AI only suggests points with exact quotes. Code checks every quote, checks that the meaning is supported, and decides every label. If the AI fails, local rules run instead.</li>
               </ul>
             </details>
           </fieldset>
@@ -217,7 +228,8 @@
         </div>
 
         <div class="card" id="sec-checklist">
-          <h3>Checklist</h3>
+          <h3>Checklist &amp; Readiness</h3>
+          <div id="readiness" class="readiness" aria-live="polite"></div>
           <ul id="checklist" class="checklist"></ul>
         </div>
 
@@ -273,6 +285,15 @@
             <label for="questions" class="sr-only">Questions for the client</label>
             <textarea id="questions" rows="22" spellcheck="false"></textarea>
             <div class="row"><button type="button" id="copy-questions" class="btn primary">Copy questions</button></div>
+            <details id="reply-details" class="sub">
+              <summary>Client replied? Apply their answers</summary>
+              <form id="reply-form" novalidate>
+                <label for="client-reply">Paste the client's short reply (e.g. 1B, 2A, 3 Rs 15000)</label>
+                <textarea id="client-reply" rows="3" spellcheck="false" placeholder="1B, 2A, 3 Rs 15000"></textarea>
+                <p id="reply-status" class="hint" role="status" hidden></p>
+                <button type="submit" class="btn">Apply answers to brief</button>
+              </form>
+            </details>
           </div>
         </div>
       </section>
@@ -374,14 +395,6 @@
             <li><h3>Review</h3><p>Every point quotes the client's own words and gets a label: Confirmed, Unclear, Missing or Not understood.</p></li>
             <li><h3>Send</h3><p>Copy the project brief and a short list of numbered questions. The client can answer in a line, like “1B, 2A”.</p></li>
           </ol>
-          <div class="panel limits reveal">
-            <h3>Honest limits</h3>
-            <ul class="how-list">
-              <li>The word lists are small. A phrase the rules do not know is shown as Not understood, never guessed.</li>
-              <li>Hindi written in Devanagari letters is not read yet. Hindi in English letters (Hinglish) is.</li>
-              <li>With AI on, Google's free plan may use what is sent to improve its products. Use invented requests when testing.</li>
-            </ul>
-          </div>
       </div>
     </div>
   </section>
@@ -400,6 +413,42 @@
         <div class="stat-big reveal"><span class="n" data-final="0">0</span><span class="t">words stored on our server</span></div>
       </div>
       <p class="proof-note">The two live numbers were just worked out in your browser by the same tests as <a href="tests.html">the test page</a>. Open it to see every check.</p>
+    </div>
+  </section>
+
+  <!-- ============ coming soon ============ -->
+  <section class="section alt" id="soon" aria-labelledby="soon-h">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow"><b>04</b> · Coming soon</p>
+        <h2 id="soon-h" class="display sm">Next on <em>the list.</em></h2>
+        <p class="proof-note">None of these work yet. They are shown so you can see where BriefReady is going.</p>
+      </div>
+      <ul class="soon-grid">
+        <li class="soon-card reveal">
+          <div class="soon-top"><span class="soon-tag">Coming soon</span><span class="soon-opt">Optional</span></div>
+          <h3>Freelancer protection guide</h3>
+          <p>Suggests what to ask for before you start: advance payment, a limit on revisions, a fee for scope changes. Off unless you turn it on.</p>
+        </li>
+        <li class="soon-card reveal">
+          <div class="soon-top"><span class="soon-tag">Coming soon</span></div>
+          <h3>More languages</h3>
+          <p>Hindi in Devanagari, Marathi and other Indian languages, beyond English and Hinglish.</p>
+        </li>
+        <li class="soon-card reveal">
+          <div class="soon-top"><span class="soon-tag">Coming soon</span></div>
+          <h3>Acceptance criteria</h3>
+          <p>Turns confirmed requirements into checks you can measure. They stay marked as proposals until the client approves them.</p>
+        </li>
+        <li class="soon-card reveal">
+          <div class="soon-top"><span class="soon-tag">Coming soon</span></div>
+          <h3>Priorities</h3>
+          <p>Mark each requirement Must, Should or Could. A priority the tool guessed is kept apart from one the client confirmed.</p>
+        </li>
+      </ul>
+      <p class="soon-more"><span class="soon-lead">And more on the way:</span>
+        <span class="soon-chip">PDF export</span><span class="soon-chip">Saved projects</span><span class="soon-chip">Compare versions</span><span class="soon-chip">Import from email or document</span><span class="soon-chip">Templates by project type</span>
+      </p>
     </div>
   </section>
 </main>
@@ -422,6 +471,8 @@
 <script src="validator.js"></script>
 <script src="questions.js"></script>
 <script src="testdata.js"></script>
+<script src="testdata-v2.js"></script>
+<script src="testdata-v3.js"></script>
 <script src="tests.js"></script>
 <script src="config.js"></script>
 <script src="api.js"></script>

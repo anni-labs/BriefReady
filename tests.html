@@ -24,7 +24,7 @@
   <section class="card">
     <h3>Summary</h3>
     <div id="summary"></div>
-    <p class="hint">The starter requests were written by the team lead's AI helper to get you going. A01 to A20 are practice requests and H01 to H10 are held back: do not change the word lists to make the H ones pass. Add your own in testdata.js and run this page again.</p>
+    <p class="hint">The starter requests were written by the team lead's AI helper to get you going. A01 to A20 are practice requests and H01 to H10 were held back, but their failures were read while fixing v6, so they are now diagnosis data. V01 to V12 were written before the v6 rules and guided them. W01 to W08 are the closest thing to unseen: do not change the word lists to make the W ones pass, and add 50 to 100 real requests from people outside the team. Add your own in testdata.js and run this page again.</p>
   </section>
   <section class="card">
     <h3>1. Labelled requests</h3>
@@ -36,22 +36,31 @@
     <p class="hint">These are replies a careless AI could send. The checks in validator.js must throw each one out, or label it correctly.</p>
     <table><thead><tr><th>Result</th><th>Case</th><th>What happened</th></tr></thead><tbody id="fake"></tbody></table>
   </section>
+  <section class="card">
+    <h3>3. Regression checks</h3>
+    <p class="hint">Checks for semantic support, clause merging, mixed negation, redaction before splitting, conflict clearing, readiness score, and answer processing.</p>
+    <table><thead><tr><th>Result</th><th>Check</th><th>Details</th></tr></thead><tbody id="regression"></tbody></table>
+  </section>
 </main>
 <script src="words.js"></script>
 <script src="rules.js"></script>
 <script src="validator.js"></script>
 <script src="questions.js"></script>
 <script src="testdata.js"></script>
+<script src="testdata-v2.js"></script>
+<script src="testdata-v3.js"></script>
 <script src="tests.js"></script>
+<script src="api.js"></script>
 <script>
 (function () {
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-  var r = BR.runRequestTests(), f = BR.runFakeAiTests();
+  var r = BR.runRequestTests(), f = BR.runFakeAiTests(), reg = BR.runRegressionTests ? BR.runRegressionTests() : { results: [], passed: 0, total: 0 };
   var s = document.getElementById('summary');
   var langs = Object.keys(r.byLang).map(function (k) { return k + ': ' + r.byLang[k].ok + ' of ' + r.byLang[k].requests + ' requests fully right'; }).join('. ');
   [ r.requestsOk + ' of ' + r.results.length + ' requests fully right (' + r.passed + ' of ' + r.checks + ' checks). ' + langs + '.',
     'Wrong Confirmed: ' + r.wrongConfirmed + '.',
-    'Fake AI replies caught: ' + f.passed + ' of ' + f.total + '.'
+    'Fake AI replies caught: ' + f.passed + ' of ' + f.total + '.',
+    'Regression checks passed: ' + reg.passed + ' of ' + reg.total + '.'
   ].forEach(function (t) { s.appendChild(el('p', null, t)); });
 
   var box = document.getElementById('requests');
@@ -66,6 +75,10 @@
   var tb = document.getElementById('fake');
   f.results.forEach(function (x) {
     var tr = el('tr'); tr.appendChild(el('td', x.ok ? 't-ok' : 't-bad', x.ok ? 'PASS' : 'FAIL')); tr.appendChild(el('td', null, x.id + ' ' + x.name)); tr.appendChild(el('td', null, x.what)); tb.appendChild(tr);
+  });
+  var rb = document.getElementById('regression');
+  if (rb) reg.results.forEach(function (x) {
+    var tr = el('tr'); tr.appendChild(el('td', x.ok ? 't-ok' : 't-bad', x.ok ? 'PASS' : 'FAIL')); tr.appendChild(el('td', null, x.id + ' ' + x.name)); tr.appendChild(el('td', null, x.detail)); rb.appendChild(tr);
   });
 })();
 </script>

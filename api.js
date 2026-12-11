@@ -26,6 +26,10 @@
     network: 'The AI could not be reached, so local rules were used instead.',
     bad_format: 'The AI reply was not in the right format, so local rules were used instead.',
     nothing_usable: 'Nothing the AI said passed the checks, so local rules were used instead.',
+    model_missing: 'The AI model is not available for this key right now, so local rules were used instead.',
+    bad_request: 'The AI refused the request, so local rules were used instead.',
+    upstream: 'The AI service had a problem, so local rules were used instead.',
+    empty: 'The AI sent back an empty answer, so local rules were used instead.',
     default: 'The AI step did not work this time, so local rules were used instead.'
   };
 
@@ -153,15 +157,18 @@
     if (!AI.enabled()) return BR.review(text, null, opts);
     var prep = AI.previewPayload(text, opts.extraTerms);
     var sent = prep.sentClauses;
-    function fallback(code) {
+    function fallback(code, detail) {
       var r = BR.review(text, null, opts);
-      r.note = AI.NOTES[code] || AI.NOTES['default'];
+      // The reason code is shown on purpose: a note that only says "did not work" hides what to fix.
+      r.note = (AI.NOTES[code] || AI.NOTES['default']) + ' (reason: ' + (code || 'unknown') + ')';
+      r.noteCode = code || 'unknown';
+      try { if (root.console && root.console.warn) root.console.warn('BriefReady AI fell back:', code, detail || ''); } catch (e) { /* fine */ }
       return r;
     }
     if (!sent.length) return BR.review(text, null, opts);
     var clauseMap = sent.map(function (c) { return c.id; });
     return post(BR.CONFIG.workerUrl, prep.payload, opts.signal).then(function (data) {
-      if (!data.ok || typeof data.reply !== 'string') return fallback(data.error);
+      if (!data.ok || typeof data.reply !== 'string') return fallback(data.error || (data.httpStatus ? 'http_' + data.httpStatus : 'unknown'), data.detail);
       var res = AI.reviewFromReply(text, prep.allClauses, data.reply, data.model, clauseMap, opts);
       if (res.error) return fallback(res.error);
       res.review.sent = sent.map(function (c) { return c.redacted; });

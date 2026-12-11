@@ -176,19 +176,30 @@
     var data = raw;
     if (typeof raw === 'string') {
       var s = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-      try { data = JSON.parse(s); } catch (e) { return { ok: false, error: 'reply is not valid JSON' }; }
+      var parsedOk = false;
+      try { data = JSON.parse(s); parsedOk = true; } catch (e) {
+        // Some models put a sentence before or after the JSON. Take the outermost { ... } and try again.
+        var a = s.indexOf('{'), b = s.lastIndexOf('}');
+        if (a !== -1 && b > a) { try { data = JSON.parse(s.slice(a, b + 1)); parsedOk = true; } catch (e2) { /* still not JSON */ } }
+      }
+      if (!parsedOk) return { ok: false, error: 'reply is not valid JSON' };
     }
+    if (Array.isArray(data)) data = { points: data };   // a bare list of points is the same thing
     if (!data || typeof data !== 'object' || !Array.isArray(data.points)) return { ok: false, error: 'reply has no points list' };
     if (data.points.length > 60) return { ok: false, error: 'too many points' };
     var points = [];
     for (var i = 0; i < data.points.length; i++) {
       var p = data.points[i];
       if (!p || typeof p !== 'object') return { ok: false, error: 'point ' + (i + 1) + ' is not an object' };
-      if (typeof p.clause !== 'number' || Math.floor(p.clause) !== p.clause) return { ok: false, error: 'point ' + (i + 1) + ' has no clause number' };
-      if (typeof p.category !== 'string' || BR.CATEGORIES.indexOf(p.category) === -1) return { ok: false, error: 'point ' + (i + 1) + ' has an unknown category' };
-      if (typeof p.meaning !== 'string' || !p.meaning.trim() || p.meaning.length > 200) return { ok: false, error: 'point ' + (i + 1) + ' has no usable meaning' };
-      if (typeof p.quote !== 'string' || !p.quote.trim() || p.quote.length > 300) return { ok: false, error: 'point ' + (i + 1) + ' has no usable quote' };
-      points.push({ clause: p.clause, category: p.category, meaning: p.meaning.trim(), quotes: [p.quote], source: 'ai' });
+      var clauseNo = (typeof p.clause === 'string' && /^\s*\d{1,3}\s*$/.test(p.clause)) ? parseInt(p.clause, 10) : p.clause;   // "3" means 3
+      var cat = typeof p.category === 'string' ? p.category.trim().toLowerCase() : p.category;                                  // "Feature " means feature
+      if (typeof clauseNo !== 'number' || Math.floor(clauseNo) !== clauseNo) return { ok: false, error: 'point ' + (i + 1) + ' has no clause number' };
+      if (typeof cat !== 'string' || BR.CATEGORIES.indexOf(cat) === -1) return { ok: false, error: 'point ' + (i + 1) + ' has an unknown category' };
+      if (typeof p.meaning !== 'string' || !p.meaning.trim()) return { ok: false, error: 'point ' + (i + 1) + ' has no usable meaning' };
+      var rawQuotes = Array.isArray(p.quote) ? p.quote : (Array.isArray(p.quotes) ? p.quotes : [p.quote]);                    // a list of quotes is fine: each one is checked on its own
+      var quoteOk = rawQuotes.length >= 1 && rawQuotes.length <= 4 && rawQuotes.every(function (q) { return typeof q === 'string' && q.trim() && q.length <= 300; });
+      if (!quoteOk) return { ok: false, error: 'point ' + (i + 1) + ' has no usable quote' };
+      points.push({ clause: clauseNo, category: cat, meaning: p.meaning.trim().slice(0, 200), quotes: rawQuotes.slice(), source: 'ai' });
     }
     return { ok: true, points: points };
   };

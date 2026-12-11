@@ -26,6 +26,7 @@
     network: 'The AI could not be reached, so local rules were used instead.',
     bad_format: 'The AI reply was not in the right format, so local rules were used instead.',
     nothing_usable: 'Nothing the AI said passed the checks, so local rules were used instead.',
+    server_reply: 'The AI server sent an answer the page could not read, so local rules were used instead.',
     model_missing: 'The AI model is not available for this key right now, so local rules were used instead.',
     bad_request: 'The AI refused the request, so local rules were used instead.',
     upstream: 'The AI service had a problem, so local rules were used instead.',
@@ -51,7 +52,7 @@
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit' })
       .then(function (res) {
-        return res.json().then(function (d) { return d; }, function () { return { ok: false, error: 'bad_format' }; })
+        return res.json().then(function (d) { return d; }, function () { return { ok: false, error: 'server_reply' }; })
           .then(function (d) { d = d || {}; d.httpStatus = res.status; return d; });
       })
       .then(function (d) {
@@ -133,7 +134,10 @@
   /* Turns an AI reply (already received) into a review. Used by the page and by the tests. */
   AI.reviewFromReply = function (text, clauses, replyText, model, clauseMap, opts) {
     var parsed = BR.parseAiReply(replyText);
-    if (!parsed.ok) return { error: 'bad_format', detail: parsed.error };
+    if (!parsed.ok) {
+      var snippet = typeof replyText === 'string' ? replyText.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+      return { error: 'bad_format', detail: parsed.error + (snippet ? '. The AI wrote: ' + snippet : '') };
+    }
     if (Array.isArray(clauseMap) && clauseMap.length) {
       parsed.points.forEach(function (p) {
         if (p.clause >= 1 && p.clause <= clauseMap.length) p.clause = clauseMap[p.clause - 1];
@@ -160,7 +164,8 @@
     function fallback(code, detail) {
       var r = BR.review(text, null, opts);
       // The reason code is shown on purpose: a note that only says "did not work" hides what to fix.
-      r.note = (AI.NOTES[code] || AI.NOTES['default']) + ' (reason: ' + (code || 'unknown') + ')';
+      var why = detail ? String(detail).replace(/\s+/g, ' ').slice(0, 260) : '';
+      r.note = (AI.NOTES[code] || AI.NOTES['default']) + ' (reason: ' + (code || 'unknown') + (why ? ' - ' + why : '') + ')';
       r.noteCode = code || 'unknown';
       try { if (root.console && root.console.warn) root.console.warn('BriefReady AI fell back:', code, detail || ''); } catch (e) { /* fine */ }
       return r;
@@ -168,9 +173,10 @@
     if (!sent.length) return BR.review(text, null, opts);
     var clauseMap = sent.map(function (c) { return c.id; });
     return post(BR.CONFIG.workerUrl, prep.payload, opts.signal).then(function (data) {
-      if (!data.ok || typeof data.reply !== 'string') return fallback(data.error || (data.httpStatus ? 'http_' + data.httpStatus : 'unknown'), data.detail);
+      if (!data.ok || typeof data.reply !== 'string') return fallback(data.error || (data.httpStatus ? 'http_' + data.httpStatus : 'unknown'), data.detail || (data.httpStatus ? 'HTTP ' + data.httpStatus : ''));
+      AI.lastReply = data.reply;   // so the console can show it: BR.AI.lastReply
       var res = AI.reviewFromReply(text, prep.allClauses, data.reply, data.model, clauseMap, opts);
-      if (res.error) return fallback(res.error);
+      if (res.error) return fallback(res.error, res.detail);
       res.review.sent = sent.map(function (c) { return c.redacted; });
       return res.review;
     }, function (e) {

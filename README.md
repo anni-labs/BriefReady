@@ -2,7 +2,7 @@
 
 Paste a client's request. BriefReady shows what is **Confirmed**, **Unclear**, **Missing** or **Not understood**, then writes a project brief and a short numbered list of questions to send back. Team **Cold Commit**, Jayawantrao Sawant College of Engineering.
 
-Live page: _add your GitHub Pages link here_
+Live page: https://anni-labs.github.io/BriefReady/
 
 ## The look
 
@@ -105,10 +105,10 @@ The first version of this code (`words.js`, `rules.js`, `validator.js`, `questio
 
 Team members: add below what you changed or wrote yourselves after that, and keep this section true.
 
-- Member 1:
-- Member 2:
-- Member 3:
-- Member 4:
+- Vinay Kapse: rules.js , validator.js
+- Anurag Patil: words.js, index.html, testdata.js, tests.js, worker.js
+- Pruthviraj Jadhav: questions.js, api.js, config.js
+- Rohan Hiswankar: style.css, app.js, site.js, fonts
 
 ## Test results for v5 (rules only, AI box unticked). v6 results are at the bottom of this file
 

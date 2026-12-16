@@ -22,7 +22,7 @@
   BR.PURPOSE_SKIP = ['apni', 'apna', 'apne', 'mera', 'meri', 'mere', 'hamara', 'hamari', 'hamare', 'humara', 'humari', 'humare', 'ek', 'is', 'iss', 'us', 'uss', 'our', 'my', 'the'];
 
   /* Words that turn a statement around. Negation only counts inside its own clause. */
-  BR.NEGATION_RE = /\b(exclude(?:d)?|skip|avoid|not|no|without|never|don'?t|dont|doesn'?t|won'?t|can'?t|cannot|nahi|nahin|nhi|mat|bina)\b/i;
+  BR.NEGATION_RE = /\b(exclude(?:d)?|skip|avoid|not|no|without|never|don'?t|dont|doesn'?t|won'?t|can'?t|cannot|nahi|nahin|nhi|mat|bina|nako|nakoy|nakot|nakos)\b/i;
 
   /* Greetings and filler. A clause made only of these is skipped, not reported as "Not understood". */
   BR.FILLER = ['hi', 'hello', 'hey', 'hii', 'hiii', 'bhai', 'bro', 'sir', 'madam', 'dear', 'please', 'pls', 'plz',
@@ -48,6 +48,7 @@
     {cat:'feature', label:'Content management', re:/\b(?:cms|content management(?: system)?|manage content)\b/i},
     {cat:'feature', label:'Screens', re:/\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|paanch)(?:\s+(?:more|additional|extra|aur))?\s+screens?\b|\b(?:home|profile|settings|account|login|checkout) screens?\b/i, withQuote:true, page:true},
     {cat:'feature', label:'Cart', re:/\b(?:add to cart|cart)\b/i},
+    {cat:'feature', label:'Guest checkout', re:/\bguest checkout(?: only)?\b/i},
     {cat:'feature', label:'Checkout', re:/\bcheckout\b/i},
     {cat:'feature', label:'Admission form', re:/\b(?:admission|application) form\b/i},
     {cat:'feature', label:'Events', re:/\bevents?\b/i},

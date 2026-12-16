@@ -11,39 +11,28 @@
   var BR = root.BR = root.BR || {};
   var AI = BR.AI = {};
 
-  var CALL_TIMEOUT_MS = 30000;
+  var CALL_TIMEOUT_MS = 36000;
 
   AI.NOTES = {
-    daily_quota:'Daily AI quota reached — can\'t connect to AI, so this report is based on local rules instead.',
-    configuration:'AI server requires configuration — can\'t connect to AI, so this report is based on local rules instead.',
-    not_configured_fallback:'Can\'t connect to AI (no AI server endpoint configured) — this report is based on local rules instead.',
-    challenge:'AI verification failed — this report is based on local rules instead.',
-    timeout: 'Can\'t connect to AI (request timed out) — this report is based on local rules instead.',
-    busy: 'AI service is busy right now — can\'t connect to AI, so this report is based on local rules instead.',
-    key_rejected: 'AI server could not authenticate its key — this report is based on local rules instead.',
-    no_key: 'AI server has no API key configured — can\'t connect to AI, so this report is based on local rules instead.',
-    origin_not_allowed: 'AI server rejected this origin — can\'t connect to AI, so this report is based on local rules instead.',
-    slow_down: 'Too many requests in a minute — this report is based on local rules instead. Wait before retrying AI.',
-    network: 'Can\'t connect to AI (AI could not be reached) — this report is based on local rules instead.',
-    bad_format: 'The AI reply was not in the right format — this report is based on local rules instead.',
-    nothing_usable: 'Nothing the AI said passed the quote & meaning checks — this report is based on local rules instead.',
-    default: 'Can\'t connect to AI — this report is based on local rules instead.'
+    daily_quota:'Daily AI quota reached. Local rules were used.',
+    configuration:'The Worker requires configuration. Local rules were used.',
+    challenge:'Verification failed. Local rules were used.',
+    timeout: 'The AI took too long, so local rules were used instead.',
+    busy: 'The AI is busy right now (free limit reached), so local rules were used instead.',
+    key_rejected: 'The AI server could not use its key, so local rules were used instead.',
+    no_key: 'The AI server has no key yet, so local rules were used instead.',
+    origin_not_allowed: 'The AI server does not accept requests from this address, so local rules were used instead.',
+    slow_down: 'Too many requests in a minute, so local rules were used instead. Wait a little before using AI again.',
+    network: 'The AI could not be reached, so local rules were used instead.',
+    bad_format: 'The AI reply was not in the right format, so local rules were used instead.',
+    nothing_usable: 'Nothing the AI said passed the checks, so local rules were used instead.',
+    default: 'The AI step did not work this time, so local rules were used instead.'
   };
 
-  AI.configured = function () {
-    if (!BR.CONFIG || typeof BR.CONFIG.workerUrl !== 'string' || !BR.CONFIG.workerUrl.trim()) return false;
-    try {
-      var u = new URL(BR.CONFIG.workerUrl.trim());
-      return u.protocol === 'https:' && !u.username && !u.password && !!u.hostname;
-    } catch (e) { return false; }
-  };
-  AI.requested = function () {
-    var box = root.document && root.document.getElementById('use-ai');
-    var intake = root.document && root.document.getElementById('intake-use-ai');
-    return !!((box && box.checked) || (intake && intake.checked));
-  };
+  AI.configured = function () { return !!(BR.CONFIG && typeof BR.CONFIG.workerUrl === 'string' && /^https:\/\//i.test(BR.CONFIG.workerUrl)); };
   AI.enabled = function () {
-    return AI.requested() && AI.configured();
+    var box = root.document && root.document.getElementById('use-ai');
+    return !!(box && box.checked && !box.disabled && AI.configured());
   };
 
   let current;
@@ -91,12 +80,12 @@
     return JSON.stringify(token?{clauses,challenge:token}:{clauses});
   };
   let token='',consent='';
-  const get=id=>root.document && root.document.getElementById(id);
-  const preview=()=>AI.payload(get('request')?.value||'',get('sensitive')?.value||'',token);
-  AI.connection = { status: 'local-only', label: 'Local-only (AI optional · off by default)' };
+  const get=id=>document.getElementById(id);
+  const preview=()=>AI.payload(get('request').value,get('sensitive').value,token);
+  AI.connection = { status: 'local-only', label: 'Local-only (no Worker configured)' };
   AI.verifyConnection = async function () {
     if (!AI.configured()) {
-      AI.connection = { status: 'local-only', label: 'Local-only (no AI server configured)' };
+      AI.connection = { status: 'local-only', label: 'Local-only (no Worker configured)' };
       AI.updateBadges();
       return AI.connection;
     }
@@ -110,51 +99,43 @@
       } else if (res.ok && data && data.ok === true) {
         AI.connection = { status: 'misconfigured', label: 'Worker reachable · Gemini key/quota unconfigured' };
       } else {
-        AI.connection = { status: 'unreachable', label: 'Can\'t connect to AI · using local rules (' + res.status + ')' };
+        AI.connection = { status: 'unreachable', label: 'Worker check failed (' + res.status + ')' };
       }
     } catch {
-      AI.connection = { status: 'unreachable', label: 'Can\'t connect to AI · using local rules' };
+      AI.connection = { status: 'unreachable', label: 'Worker configured · connection unverified/unreachable' };
     }
     AI.updateBadges();
     return AI.connection;
   };
   AI.updateBadges = function () {
-    const pill = get('ws-ai-pill');
-    const detail = get('ai-health-detail');
-    const c = AI.configured() ? (AI.connection.status === 'local-only' ? { status: 'unverified', label: 'Worker URL set · unverified (click Verify)' } : AI.connection) : { status: 'local-only', label: 'Local-only (AI optional)' };
+    const pill = root.document && get('ws-ai-pill');
+    const detail = root.document && get('ai-health-detail');
+    const c = AI.configured() ? (AI.connection.status === 'local-only' ? { status: 'unverified', label: 'Worker URL set · unverified (click Verify)' } : AI.connection) : { status: 'local-only', label: 'Local-only (no AI endpoint)' };
     if (pill) { pill.textContent = AI.enabled() ? 'AI opt-in active · ' + c.label : c.label; pill.setAttribute('data-state', c.status); }
     if (detail) detail.textContent = c.label;
   };
+  AI.limitMessage=payload=>{
+    const clauses=JSON.parse(payload).clauses;
+    if(!clauses.length)return 'Enter a request first.';
+    if(clauses.length>80 || clauses.some(c=>c.text.length>600) || clauses.reduce((n,c)=>n+c.text.length,0)>6000 || new TextEncoder().encode(payload).length>40000)
+      return 'This request exceeds the AI limit of 80 clauses, 600 characters per clause or 6,000 characters in total. Use local analysis or shorten the message.';
+    return '';
+  };
   AI.refresh=()=>{
-    consent='';
-    const req=AI.requested(),cfg=AI.configured();
-    const con=get('consent'),icon=get('intake-consent'),pp=get('preview-panel'),pl=get('payload'),ep=get('endpoint');
-    const ipp=get('intake-preview-box'),ipl=get('intake-ai-preview'),icr=get('intake-consent-row'),ist=get('intake-ai-status'),st=get('ai-status');
+    consent='';const con=get('consent'),pp=get('preview-panel'),pl=get('payload'),ep=get('endpoint');
     if(con)con.checked=false;
-    if(icon)icon.checked=false;
     if(pp)pp.hidden=!AI.enabled();
     if(pl)pl.textContent=AI.enabled()?preview():'';
-    if(ipp)ipp.hidden=!req;
-    if(ipl)ipl.textContent=req?preview():'';
-    if(icr)icr.hidden=!(req&&cfg);
+    const limit=get('cloud-limit');
+    if(limit){limit.textContent=AI.enabled()?AI.limitMessage(preview()):'';limit.hidden=!limit.textContent;if(con)con.disabled=!!limit.textContent;}
     if(ep)ep.textContent=BR.CONFIG.workerUrl||'Not configured (runs 100% locally in your browser)';
-    const statusMsg=req
-      ?(cfg
-        ?'Optional Gemini mode selected. Review & approve the masked JSON payload below before analysing.'
-        :'No AI server endpoint is connected right now. Analysing will automatically generate the report from local rules and notify you.')
-      :(cfg
-        ?'AI is optional and off (Local rules mode). Check above to enable Gemini suggestions.'
-        :'Local rules mode is active (AI is optional and off by default; falls back here automatically if AI cannot connect).');
-    if(ist)ist.textContent=statusMsg;
-    if(st)st.textContent=statusMsg;
     AI.updateBadges();
   };
-  AI.allowed=()=>!AI.enabled()||!!consent && consent===preview() && (!BR.CONFIG.turnstileSiteKey||!!token);
+  AI.allowed=()=>!AI.enabled()||!!consent && consent===preview() && !AI.limitMessage(consent) && (!BR.CONFIG.turnstileSiteKey||!!token);
   BR.reviewHook=async text=>{
     AI.cancel();
     const local=code=>Object.assign(BR.review(text),{note:AI.NOTES[code]||AI.NOTES.default});
-    if(AI.requested() && !AI.configured())return local('not_configured_fallback');
-    if(!AI.enabled() || !AI.allowed() || (get('request')&&get('request').value!==text))return BR.review(text);
+    if(!AI.enabled() || !AI.allowed() || get('request').value!==text)return BR.review(text);
     const payload=JSON.parse(consent);
     token='';AI.refresh();
     if(root.turnstile)root.turnstile.reset();
@@ -168,20 +149,12 @@
     }catch(e){return local(e.error);}
   };
   AI.init=()=>{
-    const box=get('use-ai'),intakeBox=get('intake-use-ai'),con=get('consent'),icon=get('intake-consent');
-    if(!box&&!intakeBox)return;
-    if(box){box.checked=false;box.disabled=false;}
-    if(intakeBox){intakeBox.checked=false;intakeBox.disabled=false;}
-    const syncBoxes=(src,dst)=>{if(dst)dst.checked=!!src.checked;AI.refresh();};
-    if(box){box.addEventListener('change',()=>syncBoxes(box,intakeBox));box.addEventListener('input',()=>syncBoxes(box,intakeBox));}
-    if(intakeBox){intakeBox.addEventListener('change',()=>syncBoxes(intakeBox,box));intakeBox.addEventListener('input',()=>syncBoxes(intakeBox,box));}
-    for(const id of ['request','sensitive']){const n=get(id);if(n)n.addEventListener('input',AI.refresh);}
-    const syncConsent=(src,dst)=>{
-      if(dst)dst.checked=!!src.checked;
-      consent=src.checked?preview():'';
-    };
-    if(con)con.onchange=()=>syncConsent(con,icon);
-    if(icon)icon.onchange=()=>syncConsent(icon,con);
+    const box=get('use-ai');
+    if(!box)return;
+    box.checked=false;box.disabled=!AI.configured();
+    get('ai-status').textContent=box.disabled?'No Gemini Worker endpoint is configured in config.js. All analysis and reply parsing runs locally in your browser.':'Optional Gemini mode is configured. Review the masked payload and approve each request.';
+    for(const id of ['use-ai','request','sensitive']){const n=get(id);if(n)n.addEventListener('input',AI.refresh);}
+    const con=get('consent');if(con)con.onchange=()=>{consent=con.checked?preview():'';};
     const chk=get('check-ai-health');if(chk)chk.onclick=AI.verifyConnection;
     if(BR.CONFIG.turnstileSiteKey){
       get('challenge').hidden=false;
@@ -190,7 +163,7 @@
         script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.onload=()=>root.turnstile.render('#widget',{sitekey:BR.CONFIG.turnstileSiteKey,
           callback:t=>{token=t;AI.refresh();},'expired-callback':()=>{token='';AI.refresh();}});
-        script.onerror=()=>{const st=get('ai-status');if(st)st.textContent='Verification unavailable. Switch off AI to continue.';};
+        script.onerror=()=>get('ai-status').textContent='Verification unavailable. Switch off AI to continue.';
         document.head.append(script);get('challenge').disabled=true;
       };
     }

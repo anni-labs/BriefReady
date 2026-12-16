@@ -15,7 +15,7 @@
   };
   const cat={deliverable:'deliverable',budget:'budget',deadline:'date',content:'responsibility',done:'done',brand:'constraint',platform:'constraint',format:'constraint'};
   const BARE_YES=/^(?:yes|yeah|yep|yup|haan|ha|han|ok|okay|sure|fine)\.?$/i;
-  const BARE_NO=/^(?:no|nah|nope|nahi|nhi)\.?$/i;
+  const BARE_NO=/^(?:no|nah|nope|nahi|nhi|nako|नको|नाही)\.?$/i;
   const NUM_WORD={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,ek:1,do:2,teen:3,char:4,chaar:4,paanch:5,panch:5,chhe:6,saat:7,aath:8,nau:9,das:10};
 
   function isYesNoQuestion(q){
@@ -77,6 +77,7 @@
       }
     }
     if(key==='budget' && !isNeg){
+      if(B.incidentalCost(trimmed) && !/\bbudget\b/i.test(trimmed))reasons.push('This looks like a separate expense. Confirm the project budget explicitly.');
       const check=B.validateBudgetText?B.validateBudgetText(trimmed,trimmed):{ok:/\d/.test(trimmed),reason:'Budget needs a valid amount.'};
       if(!check.ok)reasons.push(check.reason);
     }
@@ -152,7 +153,7 @@
       effectiveValue=noOpt||'No '+label.toLowerCase();
     }
 
-    const negative=!corr && (binaryNo || /^(no\b|nahi\b|nahin\b|nhi\b|exclude\b|without\b|remove\b|drop\b|cancel\b)/i.test(value)
+    const negative=!corr && (binaryNo || /\bnako(?:y|t)?\b|नको|नाही/i.test(value) || /^(no\b|nahi\b|nahin\b|nhi\b|exclude\b|without\b|remove\b|drop\b|cancel\b)/i.test(value)
       || /\b(?:nahi chahiye|nhi chahiye|not needed|not required|no longer needed)\b/i.test(value));
     const category=p?.category||(negative && (isYesNoQuestion(q) || !['budget','deadline','done'].includes(key))?'exclusion':cat[key]||'feature');
 

@@ -183,13 +183,14 @@
       BR.attachEvidence(p,cl);
     });
     BR.label(points, clauses);
-    points = BR.combine(points);
+    const revisions = BR.resolveRevisions(points,clauses);
+    points = BR.combine(revisions.active);
     BR.relabelConflicts(points);
     points.sort(function(a,b){return a.pos-b.pos;});
     var webish = BR.isWebish(points);
     var cov = BR.coverage(clauses, points);
     return {
-      mode: mode, text: text, clauses: clauses, points: points, rejected: res.rejected, webish: webish,
+      revisions: revisions.changes, mode: mode, text: text, clauses: clauses, points: points, rejected: res.rejected, webish: webish,
       checklist: BR.checklist(points, webish), coverage: cov,
       notUnderstood: cov.filter(function (c) { return c.state === 'not-understood'; }).map(function (c) { return c.clause; })
     };

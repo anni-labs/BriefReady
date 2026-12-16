@@ -8,6 +8,8 @@
   var EXAMPLES = [
     { label: 'Hinglish bakery', text: 'Bhai bakery ke liye ek modern website chahiye, jaldi. Menu page aur contact form hona chahiye. Photos hum denge. Online payment abhi nahi.' },
     { label: 'Two deadlines', text: 'Need a simple site by Friday, but launch can be Monday, and no payment needed.' },
+    { label: 'Change of scope', text: 'Website. Initially 5 pages. Now change to 3 pages. Add login. Actually forget login, use guest checkout only. Budget Rs 18000.' },
+    { label: 'Two projects', text: 'Project A: Website for a bakery. Budget Rs 20000. Deadline Friday. Project B: Logo for a cafe. Budget Rs 3000. Deadline Tuesday.' },
     { label: 'Gym logo', text: 'We need a logo for our gym. Budget is Rs 5000. Please deliver by 20 December. Colors we will decide later.' },
     { label: 'Vague restaurant', text: 'Hi, we are a small restaurant and want a nice website, something simple and quick. Please call us on 98765 43210.' }
   ];
@@ -75,14 +77,18 @@
 
   /* ---------- browser storage ---------- */
   function remembering() { var b = $('remember'); return !b || b.checked; }
+  let libraryBlocked=false;
   function updateSavePill() {
+    if($('intake-storage')) $('intake-storage').textContent = remembering() ? 'Draft autosave on · Anyone using this browser profile can see saved data.' : 'Private session · New work stays in this tab until you close or reload it.';
+    if($('private-toggle')) $('private-toggle').textContent = remembering() ? 'Use private session' : 'Enable autosave';
+    if($('save-project-btn')) $('save-project-btn').textContent=activeLibrary().some(p=>p.id===state.projectId)?'Update in library':'Add to library';
     var pill = $('ws-save-pill');
     if (!pill) return;
     if (!remembering()) {
       pill.textContent = 'Private session';
       pill.setAttribute('data-state', 'private');
     } else {
-      pill.textContent = state.review ? 'Saved locally' : 'Local storage ready';
+      pill.textContent = state.review || $('request').value ? 'Draft autosaved' : 'Autosave on';
       pill.setAttribute('data-state', '');
     }
   }
@@ -102,9 +108,17 @@
     $('storage-warning').hidden = false;
   }
   function activeLibrary() { return remembering() ? savedProjects : privateProjects; }
-  function setActiveLibrary(list) { if (remembering()) savedProjects = list; else privateProjects = list; }
+  function libraryError(message) {
+    $('projects-library-note').textContent=message;
+    $('library-alert').textContent=message;
+    $('library-alert').hidden=false;
+    say(message);
+    return false;
+  }
 
   function save() {
+    clearSharePreview();
+    $('export-edits').hidden=!state.briefDirty;
     updateSavePill();
     if (!remembering()) return;
     try {
@@ -139,7 +153,6 @@
         return null;
       }
       var d = JSON.parse(raw);
-      if (BR.Projects && BR.Projects.hasForbiddenKey && BR.Projects.hasForbiddenKey(d)) throw Error();
       if ((d.v !== 7 && d.v !== 9) || typeof d.draft !== 'string' || d.draft.length > MAX_CHARS) throw Error();
       if (d.reviewed && !(d.edits?.removed && d.edits?.meanings && Array.isArray(d.edits.added) && d.extra && Array.isArray(d.extra.versions)
         && Array.isArray(d.extra.rounds) && Array.isArray(d.extra.replies) && typeof d.reviewed.text === 'string')) throw Error();
@@ -155,28 +168,31 @@
       var raw = projectsLastStored = localStorage.getItem(PROJECTS_KEY);
       if (!raw) { savedProjects = []; return; }
       var parsed = JSON.parse(raw);
-      if (BR.Projects.hasForbiddenKey && BR.Projects.hasForbiddenKey(parsed)) { savedProjects = []; return; }
-      if (!parsed || parsed.v !== 9 || !Array.isArray(parsed.projects)) { savedProjects = []; return; }
-      savedProjects = parsed.projects.slice(0, 50).map(function (p) { return BR.Projects.buildRecord(p); });
+      if (!parsed || parsed.v !== 9 || !Array.isArray(parsed.projects)) throw Error('Unknown library format');
+      savedProjects = parsed.projects.map(function (p) { return BR.Projects.buildRecord(p); });
     } catch (e) {
       savedProjects = [];
-      if ($('storage-message')) $('storage-message').textContent = 'Saved projects storage was unreadable and reset safely.';
+      libraryBlocked=true;
+      libraryError('Your saved library could not be read. Writes are paused to protect the original. Download a recovery copy before clearing storage.');
+      $('recover-library').hidden=false;
     }
   }
-  function persistProjectsLibrary() {
-    if (!remembering()) { renderProjectsView(); return true; }
+  function commitLibrary(list) {
+    clearSharePreview();
+    if (!remembering()) { privateProjects=list; return true; }
+    if(libraryBlocked) return libraryError('Saved data is unreadable. Download a recovery copy first.');
     try {
       if (localStorage.getItem('briefready.remember') === 'off' || localStorage.getItem(PROJECTS_KEY) !== projectsLastStored) {
-        pauseSaving();
-        return false;
+        pauseSaving(); return false;
       }
-      var payload = JSON.stringify({ v: 9, projects: savedProjects });
+      const payload = JSON.stringify({ v: 9, projects: list });
       if (payload !== projectsLastStored) localStorage.setItem(PROJECTS_KEY, payload);
-      projectsLastStored = payload;
+      projectsLastStored=payload;
+      savedProjects=list;
+      $('library-alert').hidden=true;
       return true;
     } catch (e) {
-      storageError('Saved project library could not be written (storage quota or permissions). Copy or export JSON before leaving.');
-      return false;
+      return libraryError('Library change not saved. Storage may be full or unavailable. Your previous library is intact. Export a copy before leaving.');
     }
   }
   function wipe() {
@@ -192,7 +208,8 @@
       localStorage.removeItem('briefready.v1');
       localStorage.removeItem(PROJECTS_KEY);
       lastStored = null;
-      projectsLastStored = null;
+      projectsLastStored = null; libraryBlocked=false;
+      $('recover-library').hidden=true; $('library-alert').hidden=true;
       savedProjects = [];
       privateProjects = [];
       selectedExportIds.clear();
@@ -297,7 +314,7 @@
       $('results').hidden = false;
       renderAll(restore);
       if (!restore || !restore.loading) {
-        say(review.note ? review.note : ('Analysis finished. ' + plural(state.view.points.length, 'requirement', 'requirements') + ' extracted.'));
+        say('Analysis finished. ' + plural(state.view.points.length, 'requirement', 'requirements') + ' extracted.');
       }
     }).catch(function () {
       if (mySeq !== reviewSeq || myToken !== activeProjectToken) return;
@@ -313,7 +330,8 @@
   function renderAll(restore) {
     var view = state.view = BR.scope(BR.makeView(state.review, state.edits), state.extra.selection, state.extra.overrides);
     $('ws-content').classList.remove('is-empty');
-    renderMode(); renderAiInfo(); renderSummary(view);
+    $('save-receipt').textContent='';
+    renderMode(); renderAiInfo(); renderSummary(view); renderDecisions(view);
     renderBrief(view, restore); renderQuestions(view, restore);
     renderRequest(view); workspace.draw(view); renderOverviewDashboard(view); renderPoints(view);
     renderInspector(view); renderCoverage(view); updateDraftStatus(); renderProjectsView();
@@ -365,6 +383,42 @@
     }
   }
 
+  function renderDecisions(view){
+    const split=$('split-box'), list=$('split-list'), trail=$('decision-trail'), box=$('decision-list');
+    clear(list);clear(trail);clear(box);
+    split.hidden=!view.parts.length;
+    $('split-save').disabled=!view.parts.length || view.parts.some(x=>!x.text);
+    $('split-status').textContent='';
+    for(const section of view.parts)list.append(el('p',{class:'split-part'},[el('strong',{text:section.title}),el('span',{text:section.text||'Missing text'})]));
+    $('split-save').onclick=()=>{
+      if($('request').value!==view.text){$('split-status').textContent='Reanalyse your changes first.';return;}
+      const fresh=view.parts.map(x=>BR.Projects.buildRecord({title:x.title,draft:x.text,reviewed:{text:x.text,mode:'rules'},extra:{title:x.title}}));
+      if(!commitLibrary(fresh.concat(activeLibrary())))return;
+      $('split-save').disabled=true;
+      renderProjectsView();
+      $('split-status').textContent='Added '+fresh.length+' projects'+(remembering()?' to the library.':' to this private tab.');
+      $('split-status').append(el('button',{class:'link',type:'button',text:'Open projects →',onclick:()=>BR.ui.setTab('projects')}));
+    };
+    for(const change of state.review.revisions||[]){
+      trail.append(el('p',{class:'decision-note',text:'Revision in message · '+change.before+' → '+change.after+' (“'+view.clauses[change.clause-1].text+'”)'}));
+    }
+    const excludedCost=view.clauses.find(c=>BR.incidentalCost(c.redacted)&&/\d/.test(c.redacted)&&!view.points.some(p=>p.clause===c.id && p.category==='budget'));
+    if(excludedCost)trail.append(el('p',{class:'decision-note',text:'Left out of budget · “'+excludedCost.redacted+'” looks like a separate expense. Check this with the client.'}));
+    const rank=p=>p.conflicts?.length?0:p.category==='exclusion'?1:p.category==='budget'||p.category==='date'?2:p.status==='unclear'?3:4;
+    const choices=view.points.filter(p=>p.category!=='other').sort((a,b)=>rank(a)-rank(b)).slice(0,4);
+    $('decisions').hidden=!choices.length&&!trail.childElementCount;
+    for(const p of choices){
+      const key=p.status==='unclear'?'Check':p.category==='exclusion'?'Excluded':BR.sources[p.source]||'Inferred';
+      const words=p.evidence?.[0]?.context||p.quotes.join(' / ');
+      const button=el('button',{type:'button',class:'decision-line',onclick:()=>{BR.ui.setTab('evidence');jumpTo(p.id);}},[
+        el('span',{class:'decision-kind '+(p.status==='unclear'?'check-it':'supported'),text:key}),
+        el('strong',{text:p.meaning}),el('span',{class:'decision-source',text:words?'“'+words+'”':'Manual decision'}),
+        el('span',{'aria-hidden':'true',text:'↗'})
+      ]);
+      box.append(button);
+    }
+  }
+
   function renderOverviewDashboard(view) {
     var conflicts = view.points.filter(function (p) { return p.conflicts && p.conflicts.length; }).length;
     var openQs = view.questions.length;
@@ -388,11 +442,13 @@
     var titleEl = $('next-action-title'), descEl = $('next-action-desc'), btnEl = $('next-action-btn');
     if (titleEl && descEl && btnEl) {
       var targetTab = 'brief', actTitle = 'Review final brief & approve locally', actDesc = 'No unresolved decisions remain. Confirm scope locally and export A4 PDF.';
-      if (conflicts > 0) {
+      if(view.parts.length){
+        targetTab='projects'; actTitle='Separate the project scopes';actDesc='Save the sections above, then open each project from the library.';
+      } else if (conflicts > 0) {
         targetTab = 'requirements';
         actTitle = 'Resolve ' + plural(conflicts, 'conflicting requirement', 'conflicting requirements');
         actDesc = 'Conflicting values remain Unclear and prevent local scope approval until resolved.';
-      } else if ($('reply')?.value?.trim()) {
+      } else if (openQs && $('reply')?.value?.trim() && !$('apply').hidden) {
         targetTab = 'clarify';
         actTitle = 'Validate drafted client reply';
         actDesc = 'Preview the reply proposals and approve valid answers into your scope.';
@@ -858,6 +914,12 @@
   function resetActiveWorkspace(preserveLibrary) {
     cancelReview();
     activeProjectToken++;
+    clearSharePreview(); $('save-receipt').textContent=''; pendingImport=null;
+    $('share-import-text').value=''; $('share-import-file').value=''; $('share-import-preview').replaceChildren();
+    $('share-import-status').textContent=''; $('share-export-status').textContent='';
+    for(const id of ['decision-list','decision-trail','split-list','split-status'])clear($(id));
+    $('split-save').onclick=null;$('cloud-help').hidden=true;
+    $('share-redact').checked=true;$('share-redact').dispatchEvent(new Event('change'));
     $('request').value = ''; updateCount(); state = freshState(); pendingKey = null; replacedBackup = null;
     showRecoveryBanner(false);
     if ($('sample-template-banner')) $('sample-template-banner').hidden = true;
@@ -877,7 +939,6 @@
     $('storage-message').textContent = '';
     const erased = preserveLibrary ? wipe() : wipeAllStorage();
     if ($('use-ai')) $('use-ai').checked = false;
-    if ($('intake-use-ai')) $('intake-use-ai').checked = false;
     if ($('sensitive')) $('sensitive').value = '';
     if ($('project-title')) $('project-title').value = 'Untitled project';
     BR.AI.refresh();
@@ -945,16 +1006,15 @@
     var rec = buildActiveRecord();
     if (!rec) return false;
     var list = [rec].concat(activeLibrary().filter(function (p) { return p.id !== rec.id; }));
-    setActiveLibrary(list);
-    selectedExportIds.add(rec.id);
-    var ok = persistProjectsLibrary();
-    renderProjectsView();
-    if (ok) {
+    if(!commitLibrary(list)) return false;
+    renderProjectsView(); updateSavePill();
+    {
       var modeNote = remembering() ? 'Saved locally in browser project library.' : 'Saved in private RAM session only (not stored to disk).';
       if ($('projects-library-note')) $('projects-library-note').textContent = 'Saved “' + rec.title + '” (' + list.length + ' total) · ' + modeNote;
+      $('save-receipt').textContent=remembering()?'Library updated · '+new Date().toLocaleTimeString():'Saved in this tab only';
       say('Saved project: ' + rec.title);
     }
-    return ok;
+    return true;
   }
 
   function openProjectRecord(rec, opts) {
@@ -1019,6 +1079,7 @@
 
   function renderProjectsView() {
     var lib = activeLibrary();
+    if($('save-project-btn')) $('save-project-btn').textContent=lib.some(p=>p.id===state.projectId)?'Update in library':'Add to library';
     if ($('badge-projects')) $('badge-projects').textContent = String(lib.length);
     if ($('projects-count')) $('projects-count').textContent = plural(lib.length, 'saved project', 'saved projects') + (remembering() ? '' : ' (RAM only)');
     var box = $('projects-list');
@@ -1061,9 +1122,11 @@
           rInput,
           el('button', { type: 'button', class: 'btn small primary', text: 'Save name', onclick: function () {
             var nt = rInput.value.trim(); if (!nt) return;
-            proj.title = nt; proj.extra.title = nt; proj.updatedAt = new Date().toISOString();
+            const renamed=structuredClone(proj);
+            renamed.title=nt; renamed.extra.title=nt; renamed.updatedAt=new Date().toISOString();
+            if(!commitLibrary(activeLibrary().map(x=>x.id===proj.id ? BR.Projects.buildRecord(renamed) : x)))return;
             if (proj.id === state.projectId && $('project-title')) { $('project-title').value = nt; state.extra.title = nt; }
-            renamingProjectId = null; persistProjectsLibrary(); renderProjectsView(); say('Project renamed to ' + nt);
+            renamingProjectId = null; if(proj.id===state.projectId && state.review)renderAll();else renderProjectsView(); say('Project renamed to ' + nt);
           } }),
           el('button', { type: 'button', class: 'btn small', text: 'Cancel', onclick: function () { renamingProjectId = null; renderProjectsView(); } })
         ]));
@@ -1075,17 +1138,16 @@
         el('button', { type: 'button', class: 'btn small', text: 'Duplicate', onclick: function () {
           var dup = BR.Projects.buildRecord(Object.assign({}, structuredClone(proj), { id: BR.Projects.makeId(), title: proj.title + ' (copy)', updatedAt: new Date().toISOString() }));
           dup.extra.title = dup.title;
-          setActiveLibrary([dup].concat(activeLibrary()));
-          persistProjectsLibrary(); renderProjectsView(); say('Duplicated project ' + dup.title);
+          if(!commitLibrary([dup].concat(activeLibrary())))return; renderProjectsView(); say('Duplicated project ' + dup.title);
         } }),
         el('button', { type: 'button', class: 'btn small', text: 'Delete', onclick: function () {
           var doDel = function () {
-            setActiveLibrary(activeLibrary().filter(function (x) { return x.id !== proj.id; }));
+            if(!commitLibrary(activeLibrary().filter(x=>x.id!==proj.id)))return;
             selectedExportIds.delete(proj.id);
-            if (state.projectId === proj.id) state.projectId = BR.Projects.makeId();
-            persistProjectsLibrary(); renderProjectsView(); say('Deleted saved project ' + proj.title);
+            if (state.projectId === proj.id) {state.projectId = BR.Projects.makeId();save();}
+            $('save-receipt').textContent=''; renderProjectsView(); say('Deleted saved project ' + proj.title);
           };
-          if (BR.ui?.confirm) BR.ui.confirm('Delete saved project?', 'Remove “' + proj.title + '” from your saved workspace library? Active unstored work stays intact if different.', 'Delete project', doDel);
+          if (BR.ui?.confirm) BR.ui.confirm('Delete saved project?', 'Remove “' + proj.title + '” from your saved workspace library? The active draft stays in the workspace. To erase it too, use Clear draft.', 'Delete project', doDel);
           else doDel();
         } })
       ]);
@@ -1122,7 +1184,6 @@
             if ($('project-title')) $('project-title').value = tpl.title;
             $('request').value = tpl.text; updateCount();
             if ($('use-ai')) $('use-ai').checked = false;
-    if ($('intake-use-ai')) $('intake-use-ai').checked = false;
             BR.AI.refresh();
             if ($('sample-template-banner')) $('sample-template-banner').hidden = false;
             if (BR.ui) BR.ui.openWorkspace('overview');
@@ -1140,11 +1201,14 @@
     });
   }
 
+  function clearSharePreview(){
+    $('share-preview').replaceChildren();$('share-preview').hidden=true;
+    $('share-parts').replaceChildren();$('share-export-status').textContent='';
+  }
   function triggerJsonDownload(filename, jsonString) {
-    var cleanName = String(filename || 'briefready.json').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+/, '') || 'briefready.json';
     var blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
     var url = URL.createObjectURL(blob);
-    var a = el('a', { href: url, download: cleanName });
+    var a = el('a', { href: url, download: filename });
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); }, 15000);
   }
@@ -1179,9 +1243,7 @@
       card.appendChild(el('div', { class: 'row' }, [
         el('button', { type: 'button', class: 'btn small primary', text: 'Import as new project', onclick: function () {
           var fresh = BR.Projects.buildRecord(Object.assign({}, structuredClone(rec), { id: BR.Projects.makeId(), updatedAt: new Date().toISOString() }));
-          setActiveLibrary([fresh].concat(activeLibrary()));
-          selectedExportIds.add(fresh.id);
-          persistProjectsLibrary(); renderProjectsView();
+          if(!commitLibrary([fresh].concat(activeLibrary())))return; renderProjectsView();
           say('Imported “' + fresh.title + '”' + (remembering() ? ' to project library.' : ' into RAM session only.'));
           status.textContent = 'Added “' + fresh.title + '” as a new project' + (remembering() ? '.' : ' (RAM-only private session).');
         } }),
@@ -1209,8 +1271,14 @@
   function init() {
     var req = $('request');
     workspace = BR.workspace({ $, el, get: function () { return state; }, save: save, say: say, render: renderAll, add: openAdd, jump: jumpTo, cancel: cancelReview, dashboard: renderOverviewDashboard });
-    BR.cancelSession = cancelReview;
 
+    try { $('remember').checked=localStorage.getItem('briefready.remember')!=='off'; } catch { $('remember').checked=false; }
+    $('recover-library').onclick=()=>triggerJsonDownload('BriefReady-private-recovery.json',projectsLastStored||'');
+    $('private-toggle').onclick=()=>{
+      const change=()=>{ $('remember').click(); updateSavePill(); renderProjectsView(); };
+      if(remembering())BR.ui.confirm('Use a private session?', 'This erases the autosaved draft and keeps current work in memory. Saved library entries stay on this device. Reloading ends this private session.', 'Use private session',change);
+      else BR.ui.confirm('Save drafts on this device?', 'The active draft will be stored in this browser. Export any other private projects before switching back.', 'Enable autosave',change);
+    };
     loadProjectsLibrary();
     renderTemplatesGrid();
     renderProjectsView();
@@ -1221,11 +1289,9 @@
       if ($('sample-template-banner')) $('sample-template-banner').hidden = true;
       req.value = BR.demo; updateCount();
       if ($('use-ai')) $('use-ai').checked = false;
-    if ($('intake-use-ai')) $('intake-use-ai').checked = false;
       BR.AI.refresh(); startReview(req.value);
     };
-    ['use-ai', 'intake-use-ai', 'sensitive'].forEach(function (id) { if ($(id)) $(id).addEventListener('input', cancelReview); });
-    if ($('intake-use-ai')) $('intake-use-ai').addEventListener('change', cancelReview);
+    ['use-ai', 'sensitive'].forEach(function (id) { if ($(id)) $(id).addEventListener('input', cancelReview); });
     $('add-type').addEventListener('change', function () { pendingKey = null; });
 
     $('new-request').onclick = function () {
@@ -1276,11 +1342,13 @@
       }
     });
 
+    $('local-only').onclick=()=>{ $('use-ai').checked=false; BR.AI.refresh(); $('paste-form').requestSubmit(); };
     $('paste-form').addEventListener('submit', function (e) {
       e.preventDefault();
       var text = req.value, err = $('request-error');
       if (!text.trim()) { err.textContent = 'Paste a client request first.'; err.hidden = false; req.focus(); return; }
-      if (!BR.AI.allowed()) { err.textContent = 'Inspect & approve the masked AI payload checkbox below (or in Settings), or uncheck Use AI to run local rules.'; err.hidden = false; return; }
+      $('cloud-help').hidden=BR.AI.allowed();
+      if (!BR.AI.allowed()) { err.textContent = 'Open Settings and approve the masked AI payload, or switch off AI.'; err.hidden = false; return; }
       err.hidden = true;
       startReview(text);
     });
@@ -1311,28 +1379,41 @@
     }
     if ($('projects-search')) $('projects-search').addEventListener('input', renderProjectsView);
     if ($('projects-sort')) $('projects-sort').addEventListener('change', renderProjectsView);
-    if ($('projects-export-sel-btn')) $('projects-export-sel-btn').addEventListener('click', function () { $('share-export-selected')?.click(); });
-    if ($('share-export-active')) {
-      $('share-export-active').addEventListener('click', function () {
-        if (!hasSubstantiveWork()) { if ($('share-export-status')) $('share-export-status').textContent = 'Analyse or enter a project before exporting JSON.'; return; }
-        var rec = buildActiveRecord();
-        var redact = !!$('share-redact')?.checked;
-        var json = BR.Projects.exportBundle([rec], { redactSensitive: redact, sensitiveTerms: $('sensitive')?.value || '' });
-        triggerJsonDownload('BriefReady-' + (rec.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'project') + '.json', json);
-        if ($('share-export-status')) $('share-export-status').textContent = 'Exported “' + rec.title + '” (' + (redact ? 'redacted' : 'full unredacted') + ') JSON. Zero credentials included.';
-      });
-    }
-    if ($('share-export-selected')) {
-      $('share-export-selected').addEventListener('click', function () {
-        var lib = activeLibrary();
-        var list = lib.filter(function (p) { return selectedExportIds.has(p.id); });
-        if (!list.length) list = lib.length ? lib : (hasSubstantiveWork() ? [buildActiveRecord()] : []);
-        if (!list.length) { if ($('share-export-status')) $('share-export-status').textContent = 'No projects selected or saved to export.'; return; }
-        var redact = !!$('share-redact')?.checked;
-        var json = BR.Projects.exportBundle(list, { redactSensitive: redact, sensitiveTerms: $('sensitive')?.value || '' });
-        triggerJsonDownload('BriefReady-workspace-' + list.length + '.json', json);
-        if ($('share-export-status')) $('share-export-status').textContent = 'Exported ' + plural(list.length, 'project', 'projects') + ' (' + (redact ? 'redacted' : 'unredacted') + ') JSON.';
-      });
+    if ($('projects-export-sel-btn')) $('projects-export-sel-btn').addEventListener('click', function () { BR.ui.setTab('share'); $('share-redact').focus(); });
+    const shareStatus=$('share-export-status');
+    $('share-redact').onchange=()=>{
+      clearSharePreview();
+      $('share-explain').textContent=$('share-redact').checked ?
+        'Masking can miss names and addresses. Preview the file and add sensitive terms in Settings before sharing.' :
+        'Full backup includes raw messages, replies and history. Keep this file private.';
+    };
+    $('sensitive').addEventListener('input',clearSharePreview);
+    $('share-preview-btn').onclick=()=>prepareShare('current',true);
+    $('share-export-active').onclick=()=>prepareShare('current',false);
+    $('share-export-selected').onclick=()=>prepareShare('selected',false);
+    $('share-export-all').onclick=()=>prepareShare('library',false);
+    function prepareShare(target,preview) {
+      const records=target==='current'?(hasSubstantiveWork()?[buildActiveRecord()]:[]):activeLibrary().filter(p=>target==='library'||selectedExportIds.has(p.id));
+      clearSharePreview();
+      if(!records.length){shareStatus.textContent=target==='selected'?'Select projects using the checkboxes in Projects.':'No project available for this download.';return;}
+      const masked=$('share-redact').checked;
+      try{
+        const json=BR.Projects.exportBundle(records,{redactSensitive:masked,sensitiveTerms:$('sensitive').value});
+        const parts=BR.Projects.partitionBundle(json);
+        const label=masked?'Masked-intake':'Private-backup';
+        if(preview){
+          $('share-preview').textContent=json;$('share-preview').hidden=false;
+          shareStatus.textContent='Preview of this snapshot. Check every field before sharing.';return;
+        }
+        function download(){
+          const filename=i=>'BriefReady-'+label+'-'+(i+1)+'-of-'+parts.length+'.json';
+          if(parts.length===1)triggerJsonDownload(filename(0),parts[0]);
+          else parts.forEach((part,i)=>$('share-parts').append(el('button',{class:'btn small',type:'button',text:'Download part '+(i+1)+' of '+parts.length,onclick:()=>triggerJsonDownload(filename(i),part)})));
+          shareStatus.textContent=(parts.length>1?'Download every part above. ':'Download requested. ')+plural(records.length,'project','projects')+(masked?' · Masked intake only':' · Full private backup');
+        }
+        if(masked)download();
+        else BR.ui.confirm('Download private data?', 'This file contains unmasked text and project history. Anyone with the file can read it.', 'Download private backup',download);
+      }catch(error){shareStatus.textContent=error.message;}
     }
     if ($('share-import-file')) {
       $('share-import-file').addEventListener('change', function () {
@@ -1408,6 +1489,7 @@
     if (rem) {
       try { rem.checked = localStorage.getItem('briefready.remember') !== 'off'; } catch (e) {}
       rem.addEventListener('change', function () {
+        selectedExportIds.clear();clearSharePreview(); $('save-receipt').textContent='';
         cancelReview();
         try {
           localStorage.setItem('briefready.remember', rem.checked ? 'on' : 'off');

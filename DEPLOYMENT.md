@@ -1,4 +1,4 @@
-# Local Use and Optional Deployment (BriefReady V9)
+# Local Use and Optional Deployment (BriefReady 10)
 
 This release defaults to `Local-only` mode (`config.js` leaves `workerUrl` and `turnstileSiteKey` blank). Live Cloudflare Worker deployment, secret provisioning, and Gemini API activation remain deferred cleanly until Cloudflare service eligibility and authorized credentials are confirmed. Zero remote pushes, GitHub Pages deploys, or live secrets were created.
 
@@ -8,7 +8,7 @@ This release defaults to `Local-only` mode (`config.js` leaves `workerUrl` and `
 - **Required runtime files for static hosting:**
   - `.nojekyll`
   - `index.html`, `tests.html`, `favicon.svg`, `style.css`
-  - `words.js`, `privacy.js`, `rules.js`, `validator.js`, `trust.js`, `questions.js`, `testdata.js`, `tests.js`, `config.js`, `api.js`, `scope.js`, `replies.js`, `projects.js`, `pdf.js`, `workspace.js`, `app.js`, `site.js`
+  - `words.js`, `privacy.js`, `rules.js`, `validator.js`, `trust.js`, `questions.js`, `testdata.js`, `tests.js`, `config.js`, `api.js`, `scope.js`, `replies.js`, `projects.js`, `pdf.js`, `client-form.js`, `workspace.js`, `app.js`, `site.js`
   - `fonts/` (OFL `.woff2` bundles & licenses)
   - `vendor/` (`pdf-lib.min.js` & licenses)
 - Hash deep links (`#/workspace/projects`, `#/workspace/overview`, `#/workspace/share`, etc.) resolve directly without server rewrites.
@@ -35,3 +35,4 @@ node qa/benchmark.cjs --live > qa/live-result.json
 ```
 
 `qa/benchmark.cjs` requires `--live`, rejects empty or insecure URLs, spaces requests (`8.1s`), and separates fallback outcomes from live Gemini performance.
+

@@ -1,43 +1,56 @@
-# BriefReady V9 Final Combined Edition
+# BriefReady 10
 
-**9.0.0 · Cold Commit**
+Turn a client message into an evidence-backed brief. The default build runs locally in a modern browser. A server, account and API key are optional for this workflow.
 
-See [V9_FINAL_AUDIT.md](V9_FINAL_AUDIT.md), [TEST_RESULTS.md](TEST_RESULTS.md), and [ROUND3_FINAL_REPORT.md](ROUND3_FINAL_REPORT.md) for measured V9 cross-dataset verification and external boundaries. BriefReady V9 combines **V8.3**'s security architecture, semantic Trust Engine, modern multi-tab SaaS workspace, and cinematic desk homepage with **Round3**'s earlier Hero-to-Workspace flow (immediately after the Manifesto), multi-project library management, 5 starter project templates, expanded English/Hinglish extraction, MoSCoW requirement prioritization, static Team Share (`.json`), Markdown (`.md`), Print-Friendly A4 Development Specification, and optional Freelancer Protection Guide.
+## Start
 
-Live Cloudflare Worker deployment and Gemini API activation remain cleanly deferred (`config.js` defaults to `Local-only` mode).
+Extract the entire ZIP and open index.html in Chrome. For a guided test choose Explore demo. For presentation timing see DEMO_SCRIPT.md. The demo folder contains actual output from a synthetic studio booking project.
 
-Open **index.html** in any modern browser with zero build step, backend, or login required. To run the 18-step judge walkthrough, click **Explore demo** or scroll past the Manifesto straight into the Workspace and follow [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
+## What changed since V9
 
-## Product Architecture
+- Select a requirement in Overview to inspect the full source context. Explicit page-count revisions and withdrawals keep a visible trail. Expense filtering, limited Marathi exclusion cues, compound negatives and tracking methods are handled locally.
+- Project A and Project B headings trigger a split preview. Check the extracted sections first. Saving creates separate projects and leaves the combined draft open.
+- Repeated unknown clauses share a clarification. Invalid proposals cannot be selected. The downloadable offline questionnaire sends only the numbered questions, options and a round identifier. The client downloads a text reply that the operator previews before accepting.
+- Draft autosave and project library actions have separate labels. A library change is committed after a successful write. The full library loads after refresh. Large multi-project exports are partitioned for the importer.
+- Team Share defaults to a masked intake copy with a fresh ID. A full private backup requires confirmation. Both the title and message can include personal data, even after best-effort masking.
+- Local approvals from other files require a new review. PDF loads on demand in the multi-file build. The standalone build embeds its library for portability.
+- The optional Worker separates instructions from client clauses. Browser checks enforce cloud size limits before consent.
 
-- **Continuous Homepage-to-Workspace Flow (`index.html`, `style.css`, `site.js`)**:
-  `Hero intro + wordmark` -> `Marquee ticker` -> `Manifesto` -> **`Application Workspace`** -> `Capabilities` -> `Trust Engine` -> `Proof` -> `Privacy` -> `Footer` (with reverse-scroll state retention, smooth `.nav-away` topbar handoff, optional `Open workspace` / `Explore demo` / direct `#/workspace/...` shortcuts).
-- **Multi-Tab Workspace (`#/workspace/...`)**:
-  - **Projects**: **Projects** (saved multi-project library with independent drafts/baselines/histories, search/sort, rename/duplicate/delete, switch warnings, async cancellation, RAM-only private isolation, plus **5 Starter Project Templates**).
-  - **Workspace**: **Overview** (intake, readiness, next action, blockers), **Requirements** (search, status/category/source/priority filters, 6 sort modes, inline MoSCoW priority controls, compact/detailed view), **Evidence** (synchronized span inspector), and **Clarification** (prioritized questions, immutable rounds, validated replies with side-by-side proposals).
-  - **Scope Management**: **Scope** (6-group decision checklist with N/A collapsed), **Acceptance criteria** (requirement-grouped approve/reject/edit), **Changes** (visual before-and-after diff + explicit removals + quantity math), and **Version history** (chronological timeline + `<dialog>` confirm + 1-click Undo).
-  - **Delivery**: **Final brief** (document preview, local baseline approval, optional **Freelancer Protection Guide** clearly separated under *"Suggested commercial terms — subject to agreement"*), **Export** (offline A4 PDF via bundled `pdf-lib`, **Markdown (`.md`)**, **Print A4 Dev Spec** `@media print`, plain-text copy, sensitivity warnings), and **Team Share** (validated `.json` export/import with optional redaction, schema/size/prototype-key checks, quote/readiness revalidation, zero credentials).
-  - **Preferences**: **Settings and privacy** (private RAM-only mode toggle, separate Clear Active Workspace vs Clear All Saved Projects controls, theme switch, genuine Worker health check, redacted AI consent gate).
+## Data and limits
 
-## Local Modules
+Draft autosave defaults on. Use private mode before pasting sensitive data. Existing library records stay on the device when you turn off autosave. Anyone with access to the same profile may be able to inspect data. Private work ends at reload. Clear all projects removes the local library and draft, but downloaded copies are separate.
 
-| Module | Responsibility |
-| --- | --- |
-| Extraction (`words.js`, `rules.js`, `privacy.js`) | Deterministic clause splitting, English/Hinglish preservation/offline/colour/booking/payment/ceiling recognition, calendar checks, budget bounds, and redaction. |
-| Trust & Validation (`validator.js`, `trust.js`) | Strict JSON/quotation lock, conservative semantic verification, duplicate/conflict aggregation, provenance tracking. |
-| Workspace & Replies (`questions.js`, `scope.js`, `replies.js`) | Project types, MoSCoW priority suggestions/overrides, 6-group scope readiness, category-aware reply validation (`pages`, `done`, `budget`, `deadline`, etc.), change deltas, Markdown brief builder. |
-| Multi-Project & Sharing (`projects.js`) | `5` sample templates, `7` optional protection clauses, project snapshot serialization/redaction, untrusted `.json` schema/key/size validator with quote & readiness revalidation. |
-| UI, PDF & Worker (`index.html`, `style.css`, `site.js`, `app.js`, `workspace.js`, `pdf.js`, `api.js`, `config.js`, `worker.js`) | Workspace orchestration, A4 `pdf-lib` & `@media print` Dev Spec generators, rate-limited Cloudflare DO proxy template. |
+Local storage depends on browser, file path and origin. For migration, keep the old file, download full private backups from that build, check the record counts and import into the new one. Keep all parts. A V9 library with more than 50 projects may have records hidden by its old loader. Avoid overwriting that library. If hosted at the same origin, V10 reads the existing storage keys. New file URLs can have separate storage.
 
-## Verification Commands
+Each project request supports 6,000 characters. Each imported JSON file supports 1 MiB and up to 250 records. A single record too large to import will stop the export with an error. The browser quota still applies. Project serialization retains bounded histories including 30 versions, 30 question rounds and 50 replies. Keep periodic backups. Review original wording after each analysis. Unstructured notes do not alter approved PDF decisions. File transfers are manual. A round identifier helps match replies and does not authenticate a sender.
 
-Requires Node 24+ and npm. From the repository root:
+## Source map
 
-```powershell
-npm.cmd ci --offline
-$env:BR_BROWSER = 'chrome'
+- index.html, style.css, site.js, app.js and workspace.js implement the site, navigation and workflow.
+- words.js, rules.js, validator.js and trust.js implement extraction, local checks and evidence.
+- questions.js, scope.js, replies.js and client-form.js implement decisions, question rounds and offline forms.
+- projects.js, privacy.js and pdf.js implement serialization, masking and PDF. Vendor and font licenses are included.
+- config.js, api.js, worker.js and wrangler.toml handle optional Gemini mode. Review DEPLOYMENT.md before configuring an authorized endpoint.
+- qa/ contains the release checks. The original benchmark and scripts retain their dataset version names. verification/ contains logs from this build.
+
+## Reproduce
+
+Use Node 24 or newer. Run from the extracted project root in PowerShell with Chrome installed.
+
+~~~powershell
+npm.cmd ci --ignore-scripts
+$env:BR_BROWSER="chrome"
 npm.cmd run ci
 npm.cmd run benchmark
-```
+node qa/standalone.cjs BriefReady-V10.html
+$env:BR_APP="BriefReady-V10.html"
+node qa/v10-browser.cjs
+~~~
 
-Open **tests.html** in any browser to view starter regression results interactively.
+The standalone packager is optional. Rebuild after editing the source. To use the Playwright-managed browser instead, install Chromium through Playwright and leave BR_BROWSER unset.
+
+## Verification boundaries
+
+Windows, Node 26.15.0 and Chrome 158.0.8127.109 were used for this release. The full ci command returned zero. Ten inherited core scripts, the new node:test suite and eight Chrome scripts completed. All 31 node:test checks passed, including 18 cases from the earlier audit. Some cases overlap. They are regression checks after tuning. The legacy Round3 result remains 747/748 raw and 748/748 after the documented R3-01 payment mapping. Exact simulated AI matches were 15/22. All 22 avoided unsupported confirmations in those fixtures. No field accuracy, production capacity or live Gemini result was measured.
+
+The optional Worker and third-party services were not deployed. There is no account-based cloud sync or verified remote signature. Devices other than Chrome desktop and simulated viewports were not tested. This is a hackathon build for human-reviewed drafts.

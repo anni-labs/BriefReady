@@ -1,13 +1,25 @@
 /* Browser-only A4 typesetting. Lines outside WinAnsi use locally rendered glyphs. */
 (function(B){
   'use strict';
+  let loading;
+  function loadLibrary(){
+    if(globalThis.PDFLib)return Promise.resolve();
+    if(!loading) loading=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='vendor/pdf-lib.min.js';
+      script.onload=()=>globalThis.PDFLib?resolve():reject(Error('PDF library unavailable'));
+      script.onerror=()=>reject(Error('Missing PDF library'));
+      document.head.append(script);
+    }).catch(error=>{loading=null;throw error;});
+    return loading;
+  }
   B.makePDF=async(v,tests,approved,version,meta={})=>{
+    await loadLibrary();
     const {PDFDocument,StandardFonts,rgb}=globalThis.PDFLib;
     const doc=await PDFDocument.create(),date=new Date().toLocaleDateString('sv-SE');
-    const cleanCtrl = s => String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-    const projectTitle=cleanCtrl(meta.projectTitle)||(B.types[v.type]+' Project');
-    const title='BriefReady / '+projectTitle.slice(0,120);
-    doc.setTitle(title);doc.setCreator('BriefReady V9');doc.setAuthor('BriefReady');
+    const projectTitle=(meta.projectTitle||'').trim()||(B.types[v.type]+' Project');
+    const title='BriefReady / '+projectTitle;
+    doc.setTitle(title);doc.setCreator('BriefReady 10');doc.setAuthor('BriefReady');
     const regular=await doc.embedFont(StandardFonts.Helvetica);
     const bold=await doc.embedFont(StandardFonts.HelveticaBold);
     const serif=await doc.embedFont(StandardFonts.TimesRomanItalic);

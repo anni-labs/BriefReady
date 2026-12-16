@@ -21,7 +21,7 @@
     const approved = () => criteria().filter(c => c.status === 'Approved');
     const approvalKey = () => JSON.stringify([projectTitle(), get().view.type, confirmed(), approved(), current().overrides,
       get().view.questions.map(q => [q.key, q.status, q.evidence])]);
-    const signed = () => current().baseline?.key === approvalKey();
+    const signed = () => !current().baseline?.importedRecord && current().baseline?.key === approvalKey();
 
     let criteriaFilter = 'All';
     let undoSnapshot = null;
@@ -43,7 +43,7 @@
       generation++; invalidate(); undoSnapshot = null; criteriaFilter = 'All';
       if ($('undo-restore')) $('undo-restore').hidden = true;
       for (const id of ['reply', 'change']) if ($(id)) $(id).value = '';
-      for (const id of ['delta', 'answer-note', 'pdf-status', 'sent-message', 'diff', 'restore-status']) if ($(id)) $(id).textContent = '';
+      for (const id of ['delta', 'form-note', 'answer-note', 'pdf-status', 'sent-message', 'diff', 'restore-status']) if ($(id)) $(id).textContent = '';
     }
 
     function saveRound() {
@@ -385,6 +385,10 @@
       if (conflicts) $('approval-status').textContent += ' · Resolve conflicts before approval.';
       else if (!confirmed().length) $('approval-status').textContent += ' · Confirm at least one requirement first.';
       $('baseline').textContent = b ? 'Baseline approved ' + stampText(b.time) + '. Compare proposed follow-up changes against this baseline.' : 'Approve scope locally in Final Brief to unlock baseline change comparison.';
+      if(b?.importedRecord){
+        $('baseline').textContent='This comparison uses an imported baseline. Review it and approve locally before relying on it.';
+        $('approval-status').textContent='Imported baseline · Local approval pending';
+      }
       $('check-change').disabled = !b;
       $('go-approve').hidden = !!b;
       $('demo-change').disabled = !b;
@@ -580,7 +584,7 @@
         const [tagLabel, tagCls] = proposalTag(a);
         const head = el('div', { class: 'pt-head' }, [node('span', tagLabel, tagCls), node('strong', a.label)]);
         const label = node('label', null, 'check');
-        a.select = el('input', { type: 'checkbox', disabled: a.unknown });
+        a.select = el('input', { type: 'checkbox', disabled: a.unknown || a.point.status !== 'confirmed' });
         label.append(a.select, document.createTextNode(a.unknown ? 'Unmatched — check question number or answer wording' : a.point.status === 'confirmed' ? 'Select for batch approval' : 'Needs clarification · skipped during approval'));
 
         a.old = get().view.checklist.find(r => r.key === a.key)?.pointIds || [];
@@ -642,6 +646,7 @@
 
     $('apply').onclick = () => {
       const selected = preview.filter(a => a.select.checked && !a.unknown);
+      if (!preview.some(a=>!a.unknown && a.point.status==='confirmed'))return msg('No valid changes selected. Correct the unclear answers and preview again.');
       if (!selected.length) return msg('Select at least one proposal.');
       applySelectedProposals(selected);
     };
@@ -671,6 +676,7 @@
       if (e.detail.tab === 'export') renderDocPreview(get().view);
       if (e.detail.tab === 'overview') dashboard(get().view);
     });
+    B.attachClientForm({$,get,saveRound,propose,showRounds,save,invalidate});
     $('snapshot').onclick = saveRound;
     $('round').onchange = () => { current().round = Number($('round').value); showRounds(); invalidate(); save(); };
     $('reply').oninput = () => { invalidate(); save(); };
@@ -742,6 +748,7 @@
 
     $('pdf').onclick = async () => {
       const seq = generation;
+      $('pdf').disabled=true;
       $('pdf-status').textContent = 'Preparing A4 pages locally…';
       try {
         const bytes = await B.makePDF(get().view, approved(), signed(), current().versions.at(-1).number, { projectTitle: projectTitle(), protection: current().protection });
@@ -752,7 +759,7 @@
         $('pdf-status').textContent = 'A4 PDF generated cleanly in browser. Review quotes before external sharing.';
       } catch {
         if (seq === generation) $('pdf-status').textContent = 'PDF export failed. Verify bundled pdf-lib and retry.';
-      }
+      } finally { $('pdf').disabled=false; }
     };
 
     if ($('download-md')) {

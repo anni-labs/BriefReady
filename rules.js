@@ -149,7 +149,7 @@
       .replace(/\bnot only\b|\bnot just\b|\bnahi sirf\b|\bno problem\b|\bno worries\b|\bwhy not\b/gi, ' ');
     if (BR.CAP_NEG_RE) t = t.replace(BR.CAP_NEG_RE, ' ');
     if (BR.PRESERVE_RE && BR.PRESERVE_RE.test(t)) return false;
-    return BR.NEGATION_RE.test(t);
+    return BR.NEGATION_RE.test(t) || /नको|नाही|नहीं|मत\s/.test(t);
   };
   BR.findVague = function (text) {
     var out = [];
@@ -165,6 +165,7 @@
 
   /* Does a negation or explicit removal sit right next to this keyword ("no logo", "Remove booking", "logo nahi chahiye")? */
   function hasExplicitRemoval(text) {
+    if (BR.retraction.test(text.trim())) return true;
     if (!BR.REMOVAL_VERB_RE || !BR.REMOVAL_VERB_RE.test(text)) return false;
     if (/\b(?:users?|customers?|clients?|members?|admins?|editors?|patients?|students?)\s+(?:can|may|should|will|be able to)\s+/i.test(text)) return false;
     if (/\bdrag\s+and\s+drop\b/i.test(text)) return false;
@@ -175,10 +176,12 @@
   function negatesDirectly(text, k) {
     var before = text.slice(0, k.index), after = text.slice(k.end);
     return /\b(?:no need for|no|not|without|never|don'?t need|dont need|do not need|remove|drop|cancel)\s+(?:(?:a|an|the|any|ek|koi)\s+)?$/i.test(before)
-      || /^\s*(?:nahi|nahin|nhi|not needed|not required|bilkul nahi|hatao|hata do|nikal do)\b/i.test(after);
+      || /^\s*(?:nahi|nahin|nhi|nako|nakoy|not needed|not required|bilkul nahi|hatao|hata do|nikal do)\b/i.test(after);
   }
 
   /* ---------- finding points inside one piece of text ---------- */
+  BR.retraction=/^(?:(?:actually|please|now|on second thought)\s+)*(?:forget(?: about)?|scrap|ditch|remove|drop|cancel)\s+(?!to\b)/i;
+  BR.incidentalCost = text => /\b(?:tickets?|fares?|train|bus|taxi|flight|travel|lunch|dinner|groceries|rent|salary|spent|invoice|previous (?:site|project)|last project|old (?:site|project))\b/i.test(text);
   BR.analyse = function (text) {
     var pts = [], claimed = [];
     function claim(a, b) {
@@ -366,6 +369,21 @@
     // a phone number, email or link was hidden by the redactor: note that one was shared, never what it was
     var hid = /\[(?:PHONE|EMAIL|LINK|KEY)\]/.exec(text);
     if (hid) pts.push({ category: 'other', meaning: 'Contact detail or link shared (hidden for privacy)', quotes: [hid[0]], pos: hid.index });
+    if (BR.incidentalCost(text)) {
+      pts=pts.filter(p=>p.category!=='budget'||/\bbudget\b/i.test(p.quotes[0])||
+        /\b(?:budget|project cost|quote for (?:the )?project)\s*(?:is|of|:|=)?\s*$/i.test(text.slice(0,p.pos)));
+    }
+    for(const p of pts){
+      if(p.meaning==='Order tracking'){
+        const via=/\b(?:using|via|through|with)\s+(?:(?:an?|the|their)\s+)?(?:(?:unique|private|email|sms|tracking|order)\s+)?(?:link|code|number|id|url)\b/i.exec(text);
+        if(via){ p.meaning+=' '+via[0];p.quotes.push(via[0]); }
+      }
+      if(/^Length:/i.test(p.meaning) && /\b(?:build|make|develop|complete|deliver|finish|launch|ship|ready|deadline|due)\b/i.test(text)
+         && !/\b(?:video|animation|reel|film|audio|podcast|ad|trailer)\b/i.test(text)){
+        const rush=/\b(?:in|within|by|under)\s+\d+\s*(?:mins?|minutes?|secs?|seconds?)\b/i.exec(text);
+        if(rush){p.category='vague';p.group='time';p.meaning='Check feasibility of delivery '+rush[0];p.quotes=[rush[0]];p.pos=rush.index;}
+      }
+    }
     return pts;
   };
 
@@ -398,7 +416,16 @@
 
   function subdivide(text, a, b) {
     var piece = text.slice(a, b);
-    var re = /\s+(with|and|aur)\s+(?=(?:no|without|not|exclude)\b)|(?:\s*,\s*|\s+)(but|lekin|magar|however|though|aur|and)\s+|\s*,\s*/gi, m, segs = [], delims = [], last = 0;
+    const contrast=/\s+पण\s+/.exec(piece);
+    if(contrast)return subdivide(text,a,a+contrast.index).concat(subdivide(text,a+contrast.index+contrast[0].length,b));
+    // Split before an exclusion, retaining both source offsets.
+    const without = /\s+(?=without\s+)/i.exec(piece);
+    if(without && !BR.hasNegation(piece.slice(0,without.index)) &&
+        /\b(?:website|site|app|store|logo|page|platform|portal|dashboard|software|design)\b/i.test(piece.slice(0,without.index))){
+      const cut=a+without.index;
+      return subdivide(text,a,cut).concat(subdivide(text,cut+without[0].length,b));
+    }
+    var re = /\s+(with|and|aur)\s+(?=(?:no|without|not|exclude)\b)|(?:\s*,\s*|\s+)(but|lekin|magar|however|though|pan(?=\s+(?:login|log in|payment|booking|website|app|checkout|online|admin)\b)|aur|and)\s+|\s*,\s*/gi, m, segs = [], delims = [], last = 0;
     while ((m = re.exec(piece))) {
       if(m[0]===',' && /\d/.test(piece[m.index-1]) && /\d/.test(piece[re.lastIndex]))continue;
       segs.push([a + last, a + m.index]);

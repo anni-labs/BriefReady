@@ -83,109 +83,34 @@
   var wordmark = $('wordmark'), footMark = $('foot-mark');
   [wordmark, footMark].forEach(function (el) { if (el) splitLetters(el); });
 
-  /* ---------- Demo Account Login Gate & Session Barrier ---------- */
-  var SESSION_KEY = 'briefready.session.v1';
-  var DEMO_EMAIL = 'judge@briefready.dev';
-  var DEMO_PASS = 'ColdCommit2026';
-  var loginScreen = $('login-screen'), loginForm = $('login-form'), loginEmail = $('login-email'), loginPw = $('login-password');
-  var loginErr = $('login-error'), headerPill = $('header-user-pill'), headerOut = $('header-signout-btn');
-  var wsUserPill = $('ws-user-pill'), wsOut = $('ws-signout-btn'), sbUserEl = $('sb-user-email');
-  var failedAttempts = 0, lockedUntil = 0;
-
-  function loadSessionEmail() {
-    try {
-      var raw = sessionStorage.getItem(SESSION_KEY);
-      if (!raw) return '';
-      var parsed = JSON.parse(raw);
-      return parsed && typeof parsed.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.email) ? parsed.email : '';
-    } catch (e) { return ''; }
-  }
-  function saveSessionEmail(email) {
-    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ email: email, ts: Date.now() })); } catch (e) {}
-  }
-  function clearSessionEmail() {
-    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
-  }
-  function setBackgroundInert(isLocked) {
-    ['nav', 'main', 'ws-sidebar', 'sb-mobile-btn', 'site-footer'].forEach(function (id) {
-      var n = $(id);
-      if (n) n.inert = !!isLocked;
-    });
-  }
-  var kickHeroTimer = null;
-  function applyAuthUI(email) {
-    var authed = !!email;
-    document.body.classList.toggle('auth-locked', !authed);
-    if (loginScreen) loginScreen.hidden = authed;
-    setBackgroundInert(!authed);
-    if (headerPill) { headerPill.textContent = email; headerPill.hidden = !authed; }
-    if (headerOut) headerOut.hidden = !authed;
-    if (wsUserPill) { wsUserPill.textContent = email; wsUserPill.hidden = !authed; }
-    if (wsOut) wsOut.hidden = !authed;
-    if (sbUserEl) sbUserEl.textContent = authed ? email : '';
-    if (!authed) {
-      document.body.classList.remove('ws-rail-on');
-      if (typeof closeDrawer === 'function') closeDrawer(false);
-    } else {
-      if (typeof triggerHeroSequence === 'function') triggerHeroSequence();
-      if (typeof queue === 'function') queue();
-    }
-  }
-  function validateSignIn(email, pw) {
-    var now = Date.now();
-    if (lockedUntil && now < lockedUntil) {
-      return 'Too many failed attempts. Please wait ' + Math.ceil((lockedUntil - now) / 1000) + 's or use the Demo Account.';
-    }
-    var em = String(email || '').trim().toLowerCase();
-    var p = String(pw || '');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return 'Enter a valid email address (for example: judge@briefready.dev).';
-    if (em === DEMO_EMAIL && p !== DEMO_PASS) {
-      failedAttempts++;
-      if (failedAttempts >= 5) { lockedUntil = now + 15000; failedAttempts = 0; }
-      return 'Incorrect password for the Demo Account. Click “Use Demo Account & Enter” or check the credentials above.';
-    }
-    if (p.length < 8) {
-      failedAttempts++;
-      if (failedAttempts >= 5) { lockedUntil = now + 15000; failedAttempts = 0; }
-      return 'Password must be at least 8 characters.';
-    }
-    failedAttempts = 0; lockedUntil = 0;
-    return '';
-  }
-
   /* ---------- Hero intro sequence + counter + parallax ---------- */
   var heroSec = $('hero-section'), heroTrack = $('hero-track'), introN = $('intro-n'), introBox = $('intro-count');
   var isDirectWs = root.classList.contains('ws-direct') || (location.hash || '').indexOf('#/workspace') === 0;
-  var heroPlayed = false;
   function startHero() {
     if (heroSec) heroSec.classList.add('go');
     if (wordmark) wordmark.classList.add('go');
   }
-  function triggerHeroSequence() {
-    if (heroPlayed) return;
-    heroPlayed = true;
-    if (reduce || isDirectWs || !heroSec || !introBox || !introN) {
-      if (introBox) introBox.hidden = true;
-      startHero();
-    } else {
-      var t0 = null, DUR = 1500;
-      introN.textContent = '0';
-      kickHeroTimer = setTimeout(startHero, 250);
-      var count = function (t) {
-        if (t0 === null) t0 = t;
-        var p = Math.min(1, (t - t0) / DUR);
-        introN.textContent = String(Math.round(100 * (1 - Math.pow(1 - p, 2))));
-        if (p < 1) requestAnimationFrame(count);
-        else {
-          introN.textContent = '100';
-          setTimeout(function () { if (introBox) introBox.classList.add('done'); }, 500);
-        }
-      };
-      requestAnimationFrame(count);
-      document.addEventListener('visibilitychange', function () {
-        if (document.hidden) { clearTimeout(kickHeroTimer); startHero(); }
-      });
-    }
+  if (reduce || isDirectWs || !heroSec || !introBox || !introN) {
+    if (introBox) introBox.hidden = true;
+    startHero();
+  } else {
+    var t0 = null, DUR = 1500;
+    introN.textContent = '0';
+    var kick = setTimeout(startHero, 250);
+    var count = function (t) {
+      if (t0 === null) t0 = t;
+      var p = Math.min(1, (t - t0) / DUR);
+      introN.textContent = String(Math.round(100 * (1 - Math.pow(1 - p, 2))));
+      if (p < 1) requestAnimationFrame(count);
+      else {
+        introN.textContent = '100';
+        setTimeout(function () { if (introBox) introBox.classList.add('done'); }, 500);
+      }
+    };
+    requestAnimationFrame(count);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { clearTimeout(kick); startHero(); }
+    });
   }
 
   if (footMark) {
@@ -323,9 +248,9 @@
     });
   });
 
-  /* ---------- Floating Left Bar, accessible drawer & unified router ---------- */
-  var readSec = $('read'), navBar = $('nav'), progressBar = $('progress-bar'), landingView = $('landing-view'), storyAfter = $('story-after'), workspaceView = $('workspace-view'), siteFooter = $('site-footer');
-  var wsShell = $('ws-shell'), wsSidebar = $('ws-sidebar'), wsBackdrop = $('ws-backdrop'), wsMenuBtn = $('ws-menu-btn'), sbMobileBtn = $('sb-mobile-btn'), wsDrawerClose = $('ws-drawer-close'), wsCollapseBtn = $('ws-collapse-btn'), wsContent = $('ws-content');
+  /* ---------- Workspace navigation, accessible sidebar drawer & unified router ---------- */
+  var navBar = $('nav'), progressBar = $('progress-bar'), landingView = $('landing-view'), storyAfter = $('story-after'), workspaceView = $('workspace-view'), siteFooter = $('site-footer');
+  var wsShell = $('ws-shell'), wsSidebar = $('ws-sidebar'), wsBackdrop = $('ws-backdrop'), wsMenuBtn = $('ws-menu-btn'), wsDrawerClose = $('ws-drawer-close'), wsCollapseBtn = $('ws-collapse-btn'), wsContent = $('ws-content');
   var navTabs = Array.prototype.slice.call(document.querySelectorAll('#ws-sidebar [data-tab]'));
   var tabPanels = Array.prototype.slice.call(document.querySelectorAll('#ws-content [data-tab-panel]'));
   var currentTab = 'overview';
@@ -341,16 +266,12 @@
     var wasOpen = wsSidebar.classList.contains('open');
     wsSidebar.classList.remove('open');
     if (wsBackdrop) wsBackdrop.hidden = true;
-    if (!document.body.classList.contains('auth-locked')) {
-      if (wsContent) wsContent.inert = false;
-      var tb = document.querySelector('.ws-topbar');
-      if (tb) tb.inert = false;
-    }
-    if (wsMenuBtn) wsMenuBtn.setAttribute('aria-expanded', 'false');
-    if (sbMobileBtn) sbMobileBtn.setAttribute('aria-expanded', 'false');
-    if (restoreFocus && wasOpen) {
-      if (wsMenuBtn && wsMenuBtn.offsetParent) wsMenuBtn.focus();
-      else if (sbMobileBtn) sbMobileBtn.focus();
+    if (wsContent) wsContent.inert = false;
+    var tb = document.querySelector('.ws-topbar');
+    if (tb) tb.inert = false;
+    if (wsMenuBtn) {
+      wsMenuBtn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && wasOpen) wsMenuBtn.focus();
     }
   }
   function openDrawer() {
@@ -361,46 +282,24 @@
     var tb = document.querySelector('.ws-topbar');
     if (tb) tb.inert = true;
     if (wsMenuBtn) wsMenuBtn.setAttribute('aria-expanded', 'true');
-    if (sbMobileBtn) sbMobileBtn.setAttribute('aria-expanded', 'true');
     var active = wsSidebar.querySelector('[aria-current="page"]') || navTabs[0];
     if (active) active.focus();
   }
   if (wsMenuBtn) wsMenuBtn.addEventListener('click', function () {
     if (wsSidebar.classList.contains('open')) closeDrawer(true); else openDrawer();
   });
-  if (sbMobileBtn) sbMobileBtn.addEventListener('click', function () {
-    if (wsSidebar.classList.contains('open')) closeDrawer(true); else openDrawer();
-  });
   if (wsBackdrop) wsBackdrop.addEventListener('click', function () { closeDrawer(true); });
   if (wsDrawerClose) wsDrawerClose.addEventListener('click', function () { closeDrawer(true); });
-  if (wsCollapseBtn) {
+  if (wsCollapseBtn && wsShell) {
     wsCollapseBtn.addEventListener('click', function () {
-      var collapsed = document.body.classList.toggle('ws-rail-collapsed');
+      var collapsed = wsShell.classList.toggle('collapsed');
       wsCollapseBtn.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
-      wsCollapseBtn.setAttribute('aria-label', collapsed ? 'Expand floating sidebar' : 'Collapse floating sidebar');
+      wsCollapseBtn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
     });
   }
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && wsSidebar && wsSidebar.classList.contains('open')) closeDrawer(true);
   });
-
-  function updateFloatingRail(hp, vh) {
-    if (document.body.classList.contains('auth-locked')) {
-      document.body.classList.remove('ws-rail-on');
-      return;
-    }
-    if (isDedicatedWs() || isDirectWs) {
-      document.body.classList.add('ws-rail-on');
-      return;
-    }
-    var readTop = readSec ? readSec.getBoundingClientRect().top : 9999;
-    var passedHero = reduce ? (window.pageYOffset > vh * 0.55) : (hp >= 0.86 || readTop <= vh * 0.72);
-    if (passedHero) document.body.classList.add('ws-rail-on');
-    else if (hp < 0.72 && readTop > vh * 0.85) {
-      document.body.classList.remove('ws-rail-on');
-      closeDrawer(false);
-    }
-  }
 
   /* Unified scroll handler (zero pushState/hash mutation on passive scroll) */
   var lastP = -1, navLinks = Array.prototype.slice.call(document.querySelectorAll('#nav-links a[href^="#"]'));
@@ -421,7 +320,7 @@
 
   function frame() {
     queued = false;
-    if (isDedicatedWs()) { updateFloatingRail(1, window.innerHeight); return; }
+    if (isDedicatedWs()) return;
     var vh = window.innerHeight, y = window.pageYOffset;
     if (progressBar) {
       var max = document.documentElement.scrollHeight - vh;
@@ -432,17 +331,15 @@
       var wsRect = workspaceView ? workspaceView.getBoundingClientRect() : null;
       navBar.classList.toggle('nav-away', !!wsRect && wsRect.top <= 64 && wsRect.bottom > 72);
     }
-    var hp = 0;
     if (heroTrack && heroSec) {
       var hr = heroTrack.getBoundingClientRect();
-      hp = reduce ? 0 : clamp(-hr.top / Math.max(1, hr.height - vh), 0, 1);
+      var hp = reduce ? 0 : clamp(-hr.top / Math.max(1, hr.height - vh), 0, 1);
       if (Math.abs(hp - lastP) > 0.0004) {
         heroTrack.style.setProperty('--p', hp.toFixed(4));
         lastP = hp;
         heroSec.classList.toggle('away', hp > 0.4);
       }
     }
-    updateFloatingRail(hp, vh);
     updateWords();
     updateChapters();
     spy();
@@ -493,7 +390,6 @@
     if (workspaceView) workspaceView.hidden = false;
     document.body.setAttribute('data-surface', 'workspace');
     setPin(false);
-    document.body.classList.add('ws-rail-on');
     setTab(tabName || currentTab || 'overview', opts);
   }
 
@@ -593,19 +489,13 @@
   }
   var proofReady = false, proofNums = null;
   try {
-    if (BR.runExtendedProofTests || (BR.runFakeAiTests && BR.runRequestTests)) {
-      var perfStart = performance.now();
-      var suite = BR.runExtendedProofTests ? BR.runExtendedProofTests() : {
-        requests: BR.runRequestTests(),
-        fakeAi: BR.runFakeAiTests(),
-        audit: BR.runAuditRegression()
-      };
-      var elapsed = performance.now() - perfStart;
-      var r = suite.requests, f = suite.fakeAi, audit = suite.audit;
+    if (BR.runFakeAiTests && BR.runRequestTests) {
+      var perfStart = performance.now(), r = BR.runRequestTests(), elapsed = performance.now() - perfStart;
+      var f = BR.runFakeAiTests(), audit = BR.runAuditRegression();
       $('live-checks').textContent = r.passed + '/' + r.checks;
       $('live-complete').textContent = r.requestsOk + '/' + r.results.length;
-      $('timing').textContent = elapsed.toFixed(1) + ' ms measured live in this browser for ' + r.checks + ' labelled checks across ' + r.results.length + ' requests.';
-      $('audit-count').textContent = audit.passed + '/' + audit.total + ' original audit regressions · 62 V9 feature & security checks passed locally.';
+      $('timing').textContent = elapsed.toFixed(1) + ' ms measured live in this browser for ' + r.checks + ' labelled original checks.';
+      $('audit-count').textContent = audit.passed + '/' + audit.total + ' audit regressions passed locally.';
       $('live-fake').textContent = f.passed + '/' + f.total;
       $('live-wrong').textContent = String(r.wrongConfirmed);
       $('live-n').textContent = String(r.results.length);
@@ -629,61 +519,6 @@
     po.observe(proofSec);
   }
 
-  /* ---------- Login Form & Demo Account Wiring ---------- */
-  if ($('toggle-pw-btn') && loginPw) {
-    $('toggle-pw-btn').addEventListener('click', function () {
-      var hidden = loginPw.type === 'password';
-      loginPw.type = hidden ? 'text' : 'password';
-      $('toggle-pw-btn').textContent = hidden ? 'Hide' : 'Show';
-      $('toggle-pw-btn').setAttribute('aria-label', hidden ? 'Hide password' : 'Show password');
-    });
-  }
-  if ($('copy-demo-btn')) {
-    $('copy-demo-btn').addEventListener('click', function () {
-      var text = 'Email: ' + DEMO_EMAIL + '\nPassword: ' + DEMO_PASS;
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(function () { $('copy-demo-btn').textContent = 'Copied ✓'; }, function () {});
-        setTimeout(function () { $('copy-demo-btn').textContent = 'Copy credentials'; }, 1800);
-      }
-    });
-  }
-  if ($('demo-login-btn')) {
-    $('demo-login-btn').addEventListener('click', function () {
-      if (loginEmail) loginEmail.value = DEMO_EMAIL;
-      if (loginPw) loginPw.value = DEMO_PASS;
-      if (loginErr) loginErr.hidden = true;
-      saveSessionEmail(DEMO_EMAIL);
-      applyAuthUI(DEMO_EMAIL);
-      if (isDirectWs) syncFromHash(true, null);
-    });
-  }
-  if (loginForm) {
-    loginForm.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var em = loginEmail ? loginEmail.value.trim().toLowerCase() : '';
-      var pw = loginPw ? loginPw.value : '';
-      var err = validateSignIn(em, pw);
-      if (err) {
-        if (loginErr) { loginErr.textContent = err; loginErr.hidden = false; }
-        if (loginPw && em === DEMO_EMAIL) loginPw.focus(); else if (loginEmail) loginEmail.focus();
-        return;
-      }
-      if (loginErr) loginErr.hidden = true;
-      saveSessionEmail(em);
-      applyAuthUI(em);
-      if (isDirectWs) syncFromHash(true, null);
-    });
-  }
-  [headerOut, wsOut, $('sb-signout-btn')].filter(Boolean).forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      if (BR.cancelSession) BR.cancelSession();
-      clearSessionEmail();
-      applyAuthUI('');
-      if (loginEmail) loginEmail.focus();
-    });
-  });
-
-  applyAuthUI(loadSessionEmail());
   queue();
 
   BR.ui = {

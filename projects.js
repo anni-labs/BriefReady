@@ -6,7 +6,7 @@
   var FORMAT_ID = 'briefready-workspace';
   var SCHEMA_VERSION = 1;
   var MAX_IMPORT_BYTES = 1024 * 1024;
-  var MAX_PROJECTS = 50;
+  var MAX_PROJECTS = 250;
   var MAX_TEXT = 6000;
   var FORBIDDEN_KEYS = { '__proto__': 1, constructor: 1, prototype: 1 };
 
@@ -114,18 +114,11 @@
           && (!BR.CATEGORIES || BR.CATEGORIES.indexOf(a.category) !== -1);
       }).map(function (a) {
         var validSrc = a.source === 'reply' ? 'reply' : 'user';
-        var item = {
+        var item = Object.assign({}, a, {
           id: String(a.id).slice(0, 40),
-          clause: typeof a.clause === 'number' && isFinite(a.clause) ? a.clause : 0,
-          category: a.category,
           meaning: String(a.meaning).slice(0, 240),
           source: validSrc,
           status: validSrc === 'reply' && a.status === 'unclear' ? 'unclear' : 'confirmed',
-          item: typeof a.item === 'string' && /^[\w-]{1,32}$/.test(a.item) ? a.item : null,
-          decision: typeof a.decision === 'string' && /^[\w-]{1,40}$/.test(a.decision) ? a.decision : null,
-          priority: BR.PRIORITIES && BR.PRIORITIES.indexOf(a.priority) !== -1 ? a.priority : 'unassigned',
-          priorityConfirmed: !!a.priorityConfirmed,
-          updated: typeof a.updated === 'number' && isFinite(a.updated) ? a.updated : undefined,
           quotes: Array.isArray(a.quotes) ? a.quotes.slice(0, 8).map(function (q) { return String(q).slice(0, 300); }) : [],
           reasons: Array.isArray(a.reasons) ? a.reasons.slice(0, 8).map(function (r) { return String(r).slice(0, 240); }) : [],
           locs: [],
@@ -141,7 +134,8 @@
               method: 'reply'
             };
           }) : []
-        };
+        });
+        delete item.__proto__;
         return item;
       });
     }
@@ -192,46 +186,15 @@
       });
     }
     if (Array.isArray(raw.versions)) {
-      base.versions = raw.versions.slice(0, 30).filter(function (v) { return v && typeof v.number === 'number' && isFinite(v.number) && v.source && typeof v.source.text === 'string'; })
-        .map(function (v) {
-          var vw = v.working && typeof v.working === 'object' ? v.working : {};
-          return {
-            number: Math.max(1, Math.floor(v.number)),
-            time: typeof v.time === 'string' ? v.time.slice(0, 64) : '',
-            signature: typeof v.signature === 'string' ? v.signature.slice(0, 32) : '',
-            deltaText: typeof v.deltaText === 'string' ? v.deltaText.slice(0, 80) : '',
-            selection: typeof v.selection === 'string' && (v.selection === 'auto' || (BR.types && BR.types[v.selection])) ? v.selection : 'auto',
-            title: typeof v.title === 'string' ? v.title.slice(0, 120) : '',
-            signed: !!v.signed,
-            round: typeof v.round === 'number' && isFinite(v.round) ? v.round : -1,
-            source: {
-              text: String(v.source.text).slice(0, MAX_TEXT),
-              mode: v.source.mode === 'ai' ? 'ai' : 'rules',
-              ai: Array.isArray(v.source.ai) ? clone(v.source.ai.slice(0, 60)) : null,
-              aiModel: typeof v.source.aiModel === 'string' ? v.source.aiModel.slice(0, 80) : '',
-              sent: Array.isArray(v.source.sent) ? v.source.sent.slice(0, 50).map(function (s) { return String(s).slice(0, 400); }) : null
-            },
-            working: {
-              draft: typeof vw.draft === 'string' ? vw.draft.slice(0, MAX_TEXT) : '',
-              reply: typeof vw.reply === 'string' ? vw.reply.slice(0, MAX_TEXT) : '',
-              change: typeof vw.change === 'string' ? vw.change.slice(0, MAX_TEXT) : ''
-            },
-            edits: sanitizeEdits(v.edits),
-            changes: Array.isArray(v.changes) ? v.changes.slice(0, 60).map(function (c) { return String(c).slice(0, 260); }) : [],
-            points: Array.isArray(v.points) ? v.points.slice(0, 120).map(function (p) {
-              return { id: String(p?.id || ''), category: String(p?.category || ''), meaning: String(p?.meaning || '').slice(0, 240), status: String(p?.status || ''), source: String(p?.source || 'rule'), quotes: Array.isArray(p?.quotes) ? p.quotes.slice(0, 6).map(function (q) { return String(q).slice(0, 300); }) : [] };
-            }) : [],
-            score: v.score && typeof v.score === 'object' ? { percent: Number(v.score.percent) || 0, confirmed: Number(v.score.confirmed) || 0, total: Number(v.score.total) || 0 } : { percent: 0, confirmed: 0, total: 0 },
-            rounds: Array.isArray(v.rounds) ? v.rounds.slice(0, 30).map(function (r) { return { text: String(r?.text || '').slice(0, MAX_TEXT), items: Array.isArray(r?.items) ? clone(r.items.slice(0, 30)) : [], time: String(r?.time || '') }; }) : []
-          };
-        });
+      base.versions = raw.versions.slice(-30).filter(function (v) { return v && typeof v.number === 'number' && v.source && typeof v.source.text === 'string'; })
+        .map(function (v) { return clone(v); });
     }
     base.protection = sanitizeProtection(raw.protection);
     return base;
   }
 
   function makeId() {
-    if (root.crypto && typeof root.crypto.randomUUID === 'function') return 'prj-' + root.crypto.randomUUID().slice(0, 8);
+    if (root.crypto && typeof root.crypto.randomUUID === 'function') return 'prj-' + root.crypto.randomUUID();
     return 'prj-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
 
@@ -255,7 +218,7 @@
     var rev = BR.review(srcText, safeAi ? clone(safeAi) : null);
     var view = BR.scope(BR.makeView(rev, edits), extra.selection, extra.overrides);
     var latestVer = extra.versions && extra.versions.length ? extra.versions[extra.versions.length - 1].number : 1;
-    var approvedLocally = !!(extra.baseline && extra.baseline.time);
+    var approvedLocally = !!(extra.baseline && !extra.baseline.importedRecord && extra.baseline.time && extra.baseline.key === JSON.stringify([extra.title, view.type, view.points.filter(p=>p.status==='confirmed' && p.category!=='other'), BR.criteria(view,extra.criteria).filter(c=>c.status==='Approved'),extra.overrides,view.questions.map(q=>[q.key,q.status,q.evidence])]));
     return {
       view: view,
       projectType: view.type,
@@ -269,9 +232,9 @@
   BR.Projects = {
     SCHEMA_VERSION: SCHEMA_VERSION,
     FORMAT_ID: FORMAT_ID,
+    MAX_PROJECTS: MAX_PROJECTS,
     MAX_IMPORT_BYTES: MAX_IMPORT_BYTES,
     makeId: makeId,
-    hasForbiddenKey: function (obj) { return hasForbiddenKey(obj, 0); },
     sanitizeProtection: sanitizeProtection,
     sanitizeEdits: sanitizeEdits,
     sanitizeExtra: sanitizeExtra,
@@ -321,57 +284,18 @@
     },
 
     redactRecord: function (rec, sensitiveTerms) {
-      var mask = function (s) { return typeof s === 'string' && BR.redactText ? BR.redactText(s, sensitiveTerms || '') : s; };
-      var copy = clone(rec);
-      copy.title = mask(copy.title);
-      copy.draft = mask(copy.draft);
-      copy.reply = mask(copy.reply);
-      copy.change = mask(copy.change);
-      if (typeof copy.brief === 'string') copy.brief = mask(copy.brief);
-      if (typeof copy.questions === 'string') copy.questions = mask(copy.questions);
-      if (copy.reviewed) {
-        copy.reviewed.text = mask(copy.reviewed.text);
-        if (Array.isArray(copy.reviewed.ai)) {
-          copy.reviewed.ai = copy.reviewed.ai.map(function (a) {
-            return Object.assign({}, a, { meaning: mask(a.meaning), quote: mask(a.quote) });
-          });
-        }
-        if (Array.isArray(copy.reviewed.sent)) copy.reviewed.sent = copy.reviewed.sent.map(mask);
-      }
-      if (copy.edits) {
-        if (copy.edits.meanings) Object.keys(copy.edits.meanings).forEach(function (k) { copy.edits.meanings[k] = mask(copy.edits.meanings[k]); });
-        if (Array.isArray(copy.edits.added)) {
-          copy.edits.added.forEach(function (a) {
-            a.meaning = mask(a.meaning);
-            if (Array.isArray(a.quotes)) a.quotes = a.quotes.map(mask);
-            if (Array.isArray(a.evidence)) a.evidence.forEach(function (e) { e.quote = mask(e.quote); e.context = mask(e.context); });
-          });
-        }
-      }
-      if (copy.extra) {
-        if (copy.extra.title) copy.extra.title = mask(copy.extra.title);
-        if (copy.extra.criteria) Object.keys(copy.extra.criteria).forEach(function (k) { copy.extra.criteria[k].text = mask(copy.extra.criteria[k].text); });
-        if (Array.isArray(copy.extra.rounds)) copy.extra.rounds.forEach(function (r) { r.text = mask(r.text); });
-        if (Array.isArray(copy.extra.replies)) copy.extra.replies.forEach(function (r) { r.text = mask(r.text); });
-        if (copy.extra.baseline && Array.isArray(copy.extra.baseline.points)) {
-          copy.extra.baseline.points.forEach(function (p) { p.meaning = mask(p.meaning); if (Array.isArray(p.quotes)) p.quotes = p.quotes.map(mask); });
-        }
-        if (Array.isArray(copy.extra.versions)) {
-          copy.extra.versions.forEach(function (v) {
-            if (v.title) v.title = mask(v.title);
-            if (v.source && typeof v.source.text === 'string') v.source.text = mask(v.source.text);
-            if (v.working) { v.working.draft = mask(v.working.draft); v.working.reply = mask(v.working.reply); v.working.change = mask(v.working.change); }
-            if (Array.isArray(v.changes)) v.changes = v.changes.map(mask);
-            if (Array.isArray(v.points)) v.points.forEach(function (p) { p.meaning = mask(p.meaning); if (Array.isArray(p.quotes)) p.quotes = p.quotes.map(mask); });
-          });
-        }
-      }
-      return BR.Projects.buildRecord(copy);
+      // Allowlist only the masked intake. Never copy the revision tree, free-form
+      // edits, approval key, custom clauses, raw replies or provider transcript.
+      if (!BR.redactText) throw Error('Masking unavailable. No file created.');
+      const title = BR.redactText(rec.title,sensitiveTerms||'');
+      const draft = BR.redactText(rec.draft,sensitiveTerms||'');
+      if(draft.length>MAX_TEXT) throw Error('Masked intake is longer than 6,000 characters. Shorten it first.');
+      return {id:makeId(),title,draft,reviewed:rec.reviewed && rec.reviewed.text===rec.draft ? {text:draft,mode:'rules'} : null};
     },
 
     exportBundle: function (records, opts) {
       opts = opts || {};
-      var list = (Array.isArray(records) ? records : []).slice(0, MAX_PROJECTS).map(function (r) {
+      var list = (Array.isArray(records) ? records : []).map(function (r) {
         var clean = BR.Projects.buildRecord(r);
         return opts.redactSensitive ? BR.Projects.redactRecord(clean, opts.sensitiveTerms) : clean;
       });
@@ -380,14 +304,32 @@
         schemaVersion: SCHEMA_VERSION,
         exportedAt: new Date().toISOString(),
         redacted: !!opts.redactSensitive,
-        note: 'Static file-based workspace export. Credentials and API settings are never included.',
+        note: opts.redactSensitive ? 'Masked intake only. Review for remaining personal details.' : 'Private workspace. May contain sensitive history and client messages.',
         projects: list
       }, null, 2);
     },
 
+    // Every downloaded part fits the importer. Never silently drop records.
+    partitionBundle: function(json) {
+      const encoder=new TextEncoder();
+      const parts=[];
+      function divide(raw){
+        const bundle=JSON.parse(raw);
+        if(bundle.projects.length<=MAX_PROJECTS && encoder.encode(raw).length<=MAX_IMPORT_BYTES){parts.push(raw);return;}
+        if(bundle.projects.length===1){
+          const compact=JSON.stringify(bundle);
+          if(encoder.encode(compact).length<=MAX_IMPORT_BYTES){parts.push(compact);return;}
+          throw Error('One project exceeds the 1 MB import limit. No file was created. Export its masked intake or Markdown separately.');
+        }
+        const half=Math.ceil(bundle.projects.length/2);
+        for(const projects of [bundle.projects.slice(0,half),bundle.projects.slice(half)])divide(JSON.stringify({...bundle,projects}));
+      }
+      divide(json);return parts;
+    },
+
     validateImport: function (rawText, existingIds) {
       if (typeof rawText !== 'string' || !rawText.trim()) return { ok: false, error: 'File is empty.' };
-      if (rawText.length > MAX_IMPORT_BYTES) return { ok: false, error: 'Import file exceeds the 1 MB size limit.' };
+      if (rawText.length > MAX_IMPORT_BYTES || (typeof TextEncoder!=='undefined' && new TextEncoder().encode(rawText).length>MAX_IMPORT_BYTES)) return { ok: false, error: 'Import file exceeds the 1 MB size limit.' };
       var parsed;
       try { parsed = JSON.parse(rawText); } catch (e) { return { ok: false, error: 'File is not valid JSON.' }; }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, error: 'Expected a JSON workspace object.' };
@@ -411,7 +353,11 @@
 
         // Always strip credentials & re-run deterministic verification on source quotes
         var extra = sanitizeExtra(raw.extra);
-        if (extra.baseline) extra.baseline.importedRecord = true;
+        if (extra.baseline) { extra.baseline.importedRecord = true; extra.baseline.key = ''; }
+        for (const version of extra.versions) {
+          version.signed=false;
+          if (version.baseline) {version.baseline.importedRecord=true;version.baseline.key='';}
+        }
         var edits = sanitizeEdits(raw.edits);
         var revSpec = null;
         if (raw.reviewed) {

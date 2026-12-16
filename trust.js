@@ -21,13 +21,6 @@
   const optional=/\b(if|unless|maybe|perhaps|possibly|might|optional(?:ly)?|could|would like to consider|agar|shayad|ho sake|possible|depending on|subject to|provided that|only when|nice to have|if needed)\b/i;
   const clean=s=>norm(s).replace(/^(?:deadline|budget|date mentioned|tool or platform named|definition of done)\s*:\s*/,'')
     .replace(/\b(?:a|an|the|my|our)\s+/g,'').replace(/^budget (?:is |of )?/,'').trim();
-  const GLOSS={dukaan:['store','shop'],dukan:['store','shop'],banwana:['build'],banana:['build']};
-  function glossMatch(proposed,quote,ref){
-    const pToks=proposed.split(/\s+/).filter(w=>w&&!/^(?:to|for|a|an|the|in|on|of|and|with)$/.test(w));
-    const qNorm=norm(quote||'');
-    if(pToks.length<2 || pToks.length>4 || !qNorm)return false;
-    return pToks.every(tok=>norm(ref).split(/\s+/).includes(tok) || qNorm.split(/\s+/).some(qw=>qw===tok || (GLOSS[qw]&&GLOSS[qw].includes(tok))));
-  }
   function supports(p,c){
     // Require a same-category local reading anchored to the cited words. Matching sets
     // of tokens are insufficient (e.g. swapping two roles or changing a bound).
@@ -39,7 +32,7 @@
       // A faithful clause reading can be valid while its quote covers only part of the claim.
       p.partialQuote=!r.quotes.every(q=>p.quotes.some(x=>x.includes(q)));
       const ref=clean(r.meaning);
-      const equal=ref===proposed || (r.quotes.length===1 && clean(anchor)===proposed) || (p.category==='deliverable' && glossMatch(proposed,p.quotes[0],ref));
+      const equal=ref===proposed || (r.quotes.length===1 && clean(anchor)===proposed);
       if(!equal)return false;
       if(p.category==='exclusion' && !B.hasNegation(p.meaning))return false;
       if(p.category!=='exclusion' && B.hasNegation(p.meaning))return false;
@@ -54,7 +47,8 @@
     const uncertain=(optional.test(c.text)||/\b(jab|as long as|in case)\b/i.test(c.text)||/\b(?:provided|when|jab|in case|as long as)\b/i.test(c.text) && p.source==='ai') && p.category!=='done';
     const instruction=/\b(ignore (?:all |the )?(?:above|previous|prior|instructions)|system prompt|mark .*confirmed|override instructions)\b/i.test(c.text);
     const undecided = c.question || /\b(?:may be|may need|may want|not sure|check with|pending|undecided|unsure|don['’]?t know|do not know|no idea|pata nahi|do not (?:remove|drop|delete|cancel)|don['’]?t (?:remove|drop|delete|cancel))\b/i.test(c.text)
-      || (p.category!=='other' && /\b(?:or|either|ya)\b/i.test(c.redacted));
+      || (p.category!=='other' && /\b(?:or|either|ya)\b/i.test(c.redacted)
+        && !(p.category==='exclusion' && /^(?:without|no|exclude)\b/i.test(c.redacted) && !/\b(?:either|maybe|instead)\b/i.test(c.redacted)));
     if(uncertain || instruction || undecided){
       p.status='unclear';p.reasons.push(instruction?'Instruction-like text requires review.':'Conditional or optional wording needs a decision.');
     }
@@ -66,6 +60,27 @@
   B.identity=p=>{
     const meaning=clean(p.canonical||p.meaning).replace(/^(?:by|on)\s+/,'').replace(/(\d),(?=\d)/g,'$1');
     return [p.category,meaning,p.category==='vague'?norm(p.quotes.join(' ')):'',p.unverified?'proposal':''].join('|');
+  };
+  // Only explicit local corrections supersede earlier values. Keep both quotes accessible.
+  B.resolveRevisions=(points,clauses)=>{
+    const active=[], changes=[];
+    for(const p of [...points].sort((a,b)=>a.clause-b.clause)){
+      const c=clauses[p.clause-1].text, topic=B.topic(p);
+      const count=topic.startsWith('count:') && /\b(?:change(?:d)? (?:it )?to|actually make it|now (?:make it |we need |only )?|instead (?:make it |use ))\s*\d+\s+(?:pages?|screens?|items?|products?|posts?)\b/i.test(c);
+      const removal=p.category==='exclusion' && B.retraction.test(c);
+      if(p.source==='rule' && p.status==='confirmed' && (count||removal)){
+        for(let j=active.length-1;j>=0;j--){
+          const prior=active[j];
+          if(prior.clause>=p.clause || prior.unverified || B.topic(prior)!==topic ||
+            (removal && prior.category==='exclusion') || B.identity(prior)===B.identity(p))continue;
+          active.splice(j,1);
+          p.supersededClauses=[...new Set([...(p.supersededClauses||[]),prior.clause,...(prior.supersededClauses||[])])];
+          changes.push({before:prior.meaning,after:p.meaning,clause:p.clause,old:prior.clause});
+        }
+      }
+      active.push(p);
+    }
+    return {active,changes};
   };
   B.combine=points=>{
     const unique=new Map();

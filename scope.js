@@ -75,6 +75,11 @@
     const applicable=rows.filter(r=>r.status!=='na'),total=applicable.length,confirmed=applicable.filter(resolved).length;
     return {total,confirmed,percent:total?Math.round(100*confirmed/total):0,remaining:applicable.filter(r=>!resolved(r)).map(r=>r.label)};
   };
+  B.projectParts=text=>{
+    const headings=[...text.matchAll(/(?:^|[\n.;!?]\s*)[ \t]*(project\s+(?:[a-z]|\d+|one|two|three|four|five))\s*[:–—-]\s*/gi)];
+    if(headings.length<2 || new Set(headings.map(h=>h[1].toLowerCase())).size<2)return [];
+    return headings.map((h,i)=>({title:h[1],text:text.slice(h.index+h[0].length,headings[i+1]?.index??text.length).trim()}));
+  };
   B.scope=(view,selection='auto',overrides={})=>{
     const type=selection==='auto'?B.detect(view.text):selection;
     view.type=type;
@@ -93,7 +98,17 @@
         byKey.get(key).push(p);
       }
     }
+    view.parts=B.projectParts(view.text);
+    if(view.parts.length){
+      byKey.set('split-projects',[]);
+      extra['split-projects']=['Separate projects','Should we prepare separate briefs for '+view.parts.map(x=>x.title).join(', ')+'?',[],'Confirm the different budgets and deadlines separately.'];
+    }
+    const unknowns=new Set();
     for(const c of view.notUnderstood){
+      const normalized=B.normalize(c.redacted);
+      if(unknowns.has(normalized))continue;
+      unknowns.add(normalized);
+      if(B.incidentalCost(c.text) && /(?:₹|\$|\b(?:rs|inr|usd)\b)\.?\s*\d/i.test(c.text) && !/\bbudget\b/i.test(c.text))continue;
       if(view.points.some(p=>p.supersededClauses?.includes(c.id)))continue;
       const key='unknown-'+c.id;
       if(!byKey.has(key))byKey.set(key,[]);
@@ -109,7 +124,7 @@
       if(!pts.length && overrides[key]===false && !['deliverable','budget','deadline','done'].includes(key) && !extra[key])status='na';
       const evidence=pts.map(p=>p.meaning+' · '+B.sources[p.source]+(p.quotes.length?' “'+p.quotes.join('” “')+'”':'')).join(' / ');
       const why=conflict?'Conflicting evidence. Choose which statement stands.':status==='na'?(overrides[key]===false?'Marked outside this project.':'No mention or project-specific need.'):status==='missing'?reason:status==='unclear'?pts.flatMap(p=>p.reasons).join(' '):status==='excluded'?'Explicitly ruled out.':'Supported by reviewed evidence or a local decision.';
-      const priority=conflict?'Critical':['deliverable','budget','deadline','done','roles','payments','data','auth'].includes(key)?'High':'Normal';
+      const priority=conflict||key==='split-projects'?'Critical':['deliverable','budget','deadline','done','roles','payments','data','auth'].includes(key)?'High':'Normal';
       const group=GROUP_OF[key]||(pts.some(p=>p.category==='date'||p.category==='budget')?'Budget and timeline':pts.some(p=>p.category==='responsibility')?'Content and responsibilities':'Core functionality');
       rows.push({key,label,group,status,pointIds:pts.map(p=>p.id),why,evidence,priority,reason,ask:conflict?'Which '+label.toLowerCase()+' should we use?':ask,
         options:conflict?[...new Set(pts.map(p=>p.meaning))]:options,canToggle:!pts.length&&!extra[key]&&!['deliverable','budget','deadline','done'].includes(key)});
@@ -117,6 +132,7 @@
     view.checklist=rows;
     view.questions=rows.filter(r=>!resolved(r)&&r.status!=='na').map(r=>({...r,id:'q-'+r.key}))
       .sort((a,b)=>['Critical','High','Normal'].indexOf(a.priority)-['Critical','High','Normal'].indexOf(b.priority));
+    if(view.parts.length) view.questions.sort((a,b)=>Number(b.key==='split-projects')-Number(a.key==='split-projects'));
     view.blockers=view.questions.filter(q=>q.priority!=='Normal');
     view.score=B.readiness(rows);
     return view;

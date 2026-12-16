@@ -2,226 +2,199 @@
    Owner: Member 3 (AI connection and questions).
 
    The flow when "Use AI" is ticked:
-     1. Code splits the request into clauses with sensitive details masked first (rules.js).
-     2. Only the redacted non-filler clauses are sent to our serverless function (worker.js), which asks Gemini.
-     3. The reply goes through the same checks as every other point (validator.js): format, exact quotes, support, negation, labels.
-     4. Code merges local-rule findings at the requirement level so AI never drops requirements inside a multi-point clause.
+     1. Code splits the request into clauses and hides phone numbers, emails and links (rules.js).
+     2. Only the hidden-details clauses are sent to our serverless function (worker.js), which asks Gemini.
+     3. The reply goes through the same checks as every other point (validator.js): format, exact quotes, negation, labels.
+     4. Code adds its own vague-word flags, so a word the AI forgot is still flagged.
      5. If anything fails, local rules mode runs instead. The page never ends up empty. */
 (function (root) {
   var BR = root.BR = root.BR || {};
   var AI = BR.AI = {};
-  var PREF_KEY = 'briefready.ai';
+
   var CALL_TIMEOUT_MS = 30000;
 
   AI.NOTES = {
-    timeout: 'The AI took too long, so local rules were used instead.',
-    busy: 'The AI is busy right now (free limit reached), so local rules were used instead.',
-    key_rejected: 'The AI server could not use its key, so local rules were used instead.',
-    no_key: 'The AI server has no key yet, so local rules were used instead.',
-    origin_not_allowed: 'The AI server does not accept requests from this address, so local rules were used instead.',
-    origin_not_configured: 'The AI server has not configured ALLOWED_ORIGIN yet, so local rules were used instead.',
-    slow_down: 'Too many requests in a minute, so local rules were used instead. Wait a little before using AI again.',
-    daily_limit: 'The daily AI quota was reached, so local rules were used instead.',
-    bot_check_failed: 'The bot check did not pass, so local rules were used instead.',
-    network: 'The AI could not be reached, so local rules were used instead.',
-    bad_format: 'The AI reply was not in the right format, so local rules were used instead.',
-    nothing_usable: 'Nothing the AI said passed the checks, so local rules were used instead.',
-    server_reply: 'The AI server sent an answer the page could not read, so local rules were used instead.',
-    model_missing: 'The AI model is not available for this key right now, so local rules were used instead.',
-    bad_request: 'The AI refused the request, so local rules were used instead.',
-    upstream: 'The AI service had a problem, so local rules were used instead.',
-    empty: 'The AI sent back an empty answer, so local rules were used instead.',
-    default: 'The AI step did not work this time, so local rules were used instead.'
+    daily_quota:'Daily AI quota reached — can\'t connect to AI, so this report is based on local rules instead.',
+    configuration:'AI server requires configuration — can\'t connect to AI, so this report is based on local rules instead.',
+    not_configured_fallback:'Can\'t connect to AI (no AI server endpoint configured) — this report is based on local rules instead.',
+    challenge:'AI verification failed — this report is based on local rules instead.',
+    timeout: 'Can\'t connect to AI (request timed out) — this report is based on local rules instead.',
+    busy: 'AI service is busy right now — can\'t connect to AI, so this report is based on local rules instead.',
+    key_rejected: 'AI server could not authenticate its key — this report is based on local rules instead.',
+    no_key: 'AI server has no API key configured — can\'t connect to AI, so this report is based on local rules instead.',
+    origin_not_allowed: 'AI server rejected this origin — can\'t connect to AI, so this report is based on local rules instead.',
+    slow_down: 'Too many requests in a minute — this report is based on local rules instead. Wait before retrying AI.',
+    network: 'Can\'t connect to AI (AI could not be reached) — this report is based on local rules instead.',
+    bad_format: 'The AI reply was not in the right format — this report is based on local rules instead.',
+    nothing_usable: 'Nothing the AI said passed the quote & meaning checks — this report is based on local rules instead.',
+    default: 'Can\'t connect to AI — this report is based on local rules instead.'
   };
 
-  AI.configured = function () { return !!(BR.CONFIG && typeof BR.CONFIG.workerUrl === 'string' && /^https?:\/\//i.test(BR.CONFIG.workerUrl)); };
-  AI.enabled = function () {
+  AI.configured = function () {
+    if (!BR.CONFIG || typeof BR.CONFIG.workerUrl !== 'string' || !BR.CONFIG.workerUrl.trim()) return false;
+    try {
+      var u = new URL(BR.CONFIG.workerUrl.trim());
+      return u.protocol === 'https:' && !u.username && !u.password && !!u.hostname;
+    } catch (e) { return false; }
+  };
+  AI.requested = function () {
     var box = root.document && root.document.getElementById('use-ai');
-    return !!(box && box.checked && !box.disabled && AI.configured());
+    var intake = root.document && root.document.getElementById('intake-use-ai');
+    return !!((box && box.checked) || (intake && intake.checked));
+  };
+  AI.enabled = function () {
+    return AI.requested() && AI.configured();
   };
 
-  function post(url, payload, externalSignal) {
+  let current;
+  AI.cancel=()=>{if(current) current.abort();current=null;};
+  function post(url, payload) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var abortedExternally = false;
-    var onExternalAbort = function () { abortedExternally = true; if (ctl) ctl.abort(); };
-    if (externalSignal) {
-      if (externalSignal.aborted) { onExternalAbort(); }
-      else if (externalSignal.addEventListener) externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
+    AI.cancel(); current=ctl;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, CALL_TIMEOUT_MS);
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit' })
+      signal: ctl ? ctl.signal : undefined, redirect:'error', cache: 'no-store', credentials: 'omit' })
       .then(function (res) {
-        return res.json().then(function (d) { return d; }, function () { return { ok: false, error: 'server_reply' }; })
+        return res.json().then(function (d) { return d; }, function () { return { ok: false, error: 'bad_format' }; })
           .then(function (d) { d = d || {}; d.httpStatus = res.status; return d; });
       })
-      .then(function (d) {
-        clearTimeout(timer);
-        if (externalSignal && externalSignal.removeEventListener) externalSignal.removeEventListener('abort', onExternalAbort);
-        return d;
-      }, function (e) {
-        clearTimeout(timer);
-        if (externalSignal && externalSignal.removeEventListener) externalSignal.removeEventListener('abort', onExternalAbort);
-        if (abortedExternally) throw { error: 'aborted', cause: e };
-        throw { error: ctl && ctl.signal.aborted ? 'timeout' : 'network', cause: e };
-      });
+      .then(function (d) { clearTimeout(timer); return d; }, function (e) { clearTimeout(timer); throw { error: ctl && ctl.signal.aborted ? 'timeout' : 'network', cause: e }; });
   }
 
-  function quoteOverlap(a, b) {
-    var qa = BR.normalize((a.quotes || []).join(' '));
-    var qb = BR.normalize((b.quotes || []).join(' '));
-    if (!qa || !qb) return false;
-    return qa === qb || qa.indexOf(qb) !== -1 || qb.indexOf(qa) !== -1;
-  }
-
-  function sameRequirement(aiPt, localPt, clauseText) {
-    if (aiPt.clause !== localPt.clause) return false;
-    // If the AI already classified a phrase as an exclusion, do not let local rules re-add it as a positive item
-    if (aiPt.category === 'exclusion' && localPt.category !== 'exclusion' && localPt.category !== 'vague' && quoteOverlap(aiPt, localPt)) {
-      return true;
-    }
-    if (aiPt.category === localPt.category) {
-      if (quoteOverlap(aiPt, localPt)) return true;
-      var itemA = BR.itemOf ? BR.itemOf(aiPt, clauseText) : null;
-      var itemB = BR.itemOf ? BR.itemOf(localPt, clauseText) : null;
-      if (itemA && itemA === itemB && (itemA === 'deadline' || itemA === 'budget' || itemA === 'done' || itemA === 'content')) return true;
-      if (BR.normalize(aiPt.meaning) === BR.normalize(localPt.meaning)) return true;
-    }
-    return false;
-  }
-
-  /* Merge AI points with local-rule points per requirement (never suppress an entire clause). */
-  AI.mergeCodeFlags = function (aiPoints, clauses) {
-    var verifiedAi = BR.validate(clauses, aiPoints).verified;
-    var out = aiPoints.slice();
-    BR.localPoints(clauses).forEach(function (lp) {
-      var cl = clauses[lp.clause - 1];
-      var clauseText = cl ? cl.redacted : '';
-      var dup = verifiedAi.some(function (ap) { return sameRequirement(ap, lp, clauseText); }) ||
-        aiPoints.some(function (ap) { return ap.clause === lp.clause && ap.category === lp.category && quoteOverlap(ap, lp); });
-      if (!dup) out.push(lp);
-    });
-    return out;
-  };
-
+  // Keep all independent rules until both paths have been validated.
+  AI.mergeCodeFlags = (aiPoints,clauses)=>BR.localPoints(clauses).concat(aiPoints);
   function clean(points) {
-    return points.map(function (p) {
-      return { clause: p.clause, category: p.category, meaning: p.meaning, quotes: p.quotes.slice(), source: p.source, group: p.group, needsApproval: !!p.needsApproval };
-    });
+    return points.map(function (p) { return { clause: p.clause, category: p.category, meaning: p.meaning, quotes: p.quotes.slice(), source: p.source, group: p.group, item:p.item, unsent:p.unsent, offset:p.offset, web:p.web }; });
   }
-
-  /* Preview exact redacted non-filler clauses that will leave the browser when Use AI is on. */
-  AI.previewPayload = function (text, extraTerms) {
-    var clauses = BR.splitClauses(text, extraTerms);
-    var sent = clauses.filter(function (c) { return !BR.isFiller(c.text); });
-    var joined = sent.map(function (c) { return c.redacted; }).join('\n');
-    return {
-      allClauses: clauses,
-      sentClauses: sent,
-      payload: { clauses: sent.map(function (c) { return { text: c.redacted }; }) },
-      counts: {
-        phone: (joined.match(/\[PHONE\]/g) || []).length,
-        email: (joined.match(/\[EMAIL\]/g) || []).length,
-        link: (joined.match(/\[LINK\]/g) || []).length,
-        secret: (joined.match(/\[SECRET\]/g) || []).length,
-        id: (joined.match(/\[ID\]/g) || []).length,
-        address: (joined.match(/\[ADDRESS\]/g) || []).length,
-        hidden: (joined.match(/\[HIDDEN\]/g) || []).length
-      }
-    };
-  };
 
   /* Turns an AI reply (already received) into a review. Used by the page and by the tests. */
-  AI.reviewFromReply = function (text, clauses, replyText, model, clauseMap, opts) {
+  AI.reviewFromReply = function (text, clauses, replyText, model, sent) {
     var parsed = BR.parseAiReply(replyText);
-    if (!parsed.ok) {
-      var snippet = typeof replyText === 'string' ? replyText.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
-      return { error: 'bad_format', detail: parsed.error + (snippet ? '. The AI wrote: ' + snippet : '') };
-    }
-    if (Array.isArray(clauseMap) && clauseMap.length) {
-      parsed.points.forEach(function (p) {
-        if (p.clause >= 1 && p.clause <= clauseMap.length) p.clause = clauseMap[p.clause - 1];
-        else p.clause = -1;
-      });
-    }
+    if (!parsed.ok) return { error: 'bad_format', detail: parsed.error };
+    if(sent)for(const p of parsed.points)if(!sent[p.clause-1]?.text.includes(p.quotes[0]))p.unsent=true;
     var merged = AI.mergeCodeFlags(parsed.points, clauses);
-    var review = BR.review(text, merged, opts);
+    // Validation merges points in place. Persist only the original independent inputs.
+    var candidates = clean(merged);
+    var review = BR.review(text, merged);
     var fromAi = review.rejected.filter(function (r) { return r.point.source === 'ai'; }).length;
-    var keptAi = review.points.filter(function (p) { return p.source === 'ai'; }).length;
-    if (parsed.points.length && !keptAi) return { error: 'nothing_usable' };
-    review.aiRaw = clean(merged);
+    var keptAi = parsed.points.length - fromAi;
+    if (!keptAi) { review.mode='rules'; review.note=AI.NOTES.nothing_usable; }
+    review.aiRaw = candidates;
     review.aiModel = model || '';
-    review.aiStats = { proposed: parsed.points.length, kept: parsed.points.length - fromAi, rejected: fromAi };
+    review.aiStats = { proposed: parsed.points.length, kept:keptAi, unsupported:review.points.filter(p=>p.unverified).length, rejected: fromAi };
     return { review: review };
   };
 
-  /* The hook app.js calls for every review. */
-  BR.reviewHook = function (text, opts) {
-    opts = opts || {};
-    if (!AI.enabled()) return BR.review(text, null, opts);
-    var prep = AI.previewPayload(text, opts.extraTerms);
-    var sent = prep.sentClauses;
-    function fallback(code, detail) {
-      var r = BR.review(text, null, opts);
-      // The reason code is shown on purpose: a note that only says "did not work" hides what to fix.
-      var why = detail ? String(detail).replace(/\s+/g, ' ').slice(0, 260) : '';
-      r.note = (AI.NOTES[code] || AI.NOTES['default']) + ' (reason: ' + (code || 'unknown') + (why ? ' - ' + why : '') + ')';
-      r.noteCode = code || 'unknown';
-      try { if (root.console && root.console.warn) root.console.warn('BriefReady AI fell back:', code, detail || ''); } catch (e) { /* fine */ }
-      return r;
-    }
-    if (!sent.length) return BR.review(text, null, opts);
-    var clauseMap = sent.map(function (c) { return c.id; });
-    return post(BR.CONFIG.workerUrl, prep.payload, opts.signal).then(function (data) {
-      if (!data.ok || typeof data.reply !== 'string') return fallback(data.error || (data.httpStatus ? 'http_' + data.httpStatus : 'unknown'), data.detail || (data.httpStatus ? 'HTTP ' + data.httpStatus : ''));
-      AI.lastReply = data.reply;   // so the console can show it: BR.AI.lastReply
-      var res = AI.reviewFromReply(text, prep.allClauses, data.reply, data.model, clauseMap, opts);
-      if (res.error) return fallback(res.error, res.detail);
-      res.review.sent = sent.map(function (c) { return c.redacted; });
-      return res.review;
-    }, function (e) {
-      if (e && e.error === 'aborted') throw e;
-      return fallback(e && e.error);
-    });
+  AI.payload=(text,terms='',token='')=>{
+    // Redact before splitting so secrets spanning delimiters stay masked.
+    const clauses=BR.splitClauses(BR.redactText(text,terms)).map(c=>({text:c.redacted}));
+    return JSON.stringify(token?{clauses,challenge:token}:{clauses});
   };
-
-  /* ---------- the little panel under the paste box ---------- */
-  AI.init = function () {
-    var box = document.getElementById('use-ai'), status = document.getElementById('ai-status');
-    if (!box || !status) return;
+  let token='',consent='';
+  const get=id=>root.document && root.document.getElementById(id);
+  const preview=()=>AI.payload(get('request')?.value||'',get('sensitive')?.value||'',token);
+  AI.connection = { status: 'local-only', label: 'Local-only (AI optional · off by default)' };
+  AI.verifyConnection = async function () {
     if (!AI.configured()) {
-      box.checked = false; box.disabled = true;
-      status.textContent = 'AI is not connected on this site yet, so local rules mode is used.';
-      return;
+      AI.connection = { status: 'local-only', label: 'Local-only (no AI server configured)' };
+      AI.updateBadges();
+      return AI.connection;
     }
+    AI.connection = { status: 'checking', label: 'Checking Worker…' };
+    AI.updateBadges();
     try {
-      var priv = document.getElementById('private-mode');
-      if (!priv || !priv.checked) box.checked = localStorage.getItem(PREF_KEY) === 'on';
-    } catch (e) { /* storage blocked: stays off */ }
-    box.addEventListener('change', function () {
-      var priv = document.getElementById('private-mode');
-      if (priv && priv.checked) return;
-      try { localStorage.setItem(PREF_KEY, box.checked ? 'on' : 'off'); } catch (e) { /* fine */ }
-    });
-    status.textContent = 'Checking the AI server…';
-    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
-    fetch(BR.CONFIG.workerUrl, { method: 'GET', signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit' })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        clearTimeout(timer);
-        if (!d || !d.ok) status.textContent = 'The AI server returned an error. Local rules will be used.';
-        else if (!d.keySet) status.textContent = 'The AI server answered but has no key yet. Local rules will be used.';
-        else if (!d.originLocked) status.textContent = 'The AI server has not set ALLOWED_ORIGIN yet. Local rules will be used.';
-        else status.textContent = 'The AI server is ready.';
-      })
-      .catch(function () {
-        clearTimeout(timer);
-        status.textContent = 'Could not reach the AI server just now. If you tick the box and it stays unreachable, local rules will be used.';
-      });
+      const res = await fetch(BR.CONFIG.workerUrl, { method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000) });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok === true && data.configured === true) {
+        AI.connection = { status: 'connected', label: 'Worker verified (opt-in)', challenge: !!data.challenge };
+      } else if (res.ok && data && data.ok === true) {
+        AI.connection = { status: 'misconfigured', label: 'Worker reachable · Gemini key/quota unconfigured' };
+      } else {
+        AI.connection = { status: 'unreachable', label: 'Can\'t connect to AI · using local rules (' + res.status + ')' };
+      }
+    } catch {
+      AI.connection = { status: 'unreachable', label: 'Can\'t connect to AI · using local rules' };
+    }
+    AI.updateBadges();
+    return AI.connection;
   };
-
-  if (root.document) {
-    if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', AI.init); else AI.init();
-  }
-})(typeof window !== 'undefined' ? window : globalThis);
+  AI.updateBadges = function () {
+    const pill = get('ws-ai-pill');
+    const detail = get('ai-health-detail');
+    const c = AI.configured() ? (AI.connection.status === 'local-only' ? { status: 'unverified', label: 'Worker URL set · unverified (click Verify)' } : AI.connection) : { status: 'local-only', label: 'Local-only (AI optional)' };
+    if (pill) { pill.textContent = AI.enabled() ? 'AI opt-in active · ' + c.label : c.label; pill.setAttribute('data-state', c.status); }
+    if (detail) detail.textContent = c.label;
+  };
+  AI.refresh=()=>{
+    consent='';
+    const req=AI.requested(),cfg=AI.configured();
+    const con=get('consent'),icon=get('intake-consent'),pp=get('preview-panel'),pl=get('payload'),ep=get('endpoint');
+    const ipp=get('intake-preview-box'),ipl=get('intake-ai-preview'),icr=get('intake-consent-row'),ist=get('intake-ai-status'),st=get('ai-status');
+    if(con)con.checked=false;
+    if(icon)icon.checked=false;
+    if(pp)pp.hidden=!AI.enabled();
+    if(pl)pl.textContent=AI.enabled()?preview():'';
+    if(ipp)ipp.hidden=!req;
+    if(ipl)ipl.textContent=req?preview():'';
+    if(icr)icr.hidden=!(req&&cfg);
+    if(ep)ep.textContent=BR.CONFIG.workerUrl||'Not configured (runs 100% locally in your browser)';
+    const statusMsg=req
+      ?(cfg
+        ?'Optional Gemini mode selected. Review & approve the masked JSON payload below before analysing.'
+        :'No AI server endpoint is connected right now. Analysing will automatically generate the report from local rules and notify you.')
+      :(cfg
+        ?'AI is optional and off (Local rules mode). Check above to enable Gemini suggestions.'
+        :'Local rules mode is active (AI is optional and off by default; falls back here automatically if AI cannot connect).');
+    if(ist)ist.textContent=statusMsg;
+    if(st)st.textContent=statusMsg;
+    AI.updateBadges();
+  };
+  AI.allowed=()=>!AI.enabled()||!!consent && consent===preview() && (!BR.CONFIG.turnstileSiteKey||!!token);
+  BR.reviewHook=async text=>{
+    AI.cancel();
+    const local=code=>Object.assign(BR.review(text),{note:AI.NOTES[code]||AI.NOTES.default});
+    if(AI.requested() && !AI.configured())return local('not_configured_fallback');
+    if(!AI.enabled() || !AI.allowed() || (get('request')&&get('request').value!==text))return BR.review(text);
+    const payload=JSON.parse(consent);
+    token='';AI.refresh();
+    if(root.turnstile)root.turnstile.reset();
+    const clauses=BR.splitClauses(text);
+    try{
+      const data=await post(BR.CONFIG.workerUrl,payload);
+      const result=data.httpStatus===200&&data.ok&&typeof data.reply==='string'?
+        AI.reviewFromReply(text,clauses,data.reply,data.model,payload.clauses):{error:data.error||'bad_format'};
+      const r=result.review||local(result.error);
+      r.sent=[JSON.stringify(payload.clauses)];return r;
+    }catch(e){return local(e.error);}
+  };
+  AI.init=()=>{
+    const box=get('use-ai'),intakeBox=get('intake-use-ai'),con=get('consent'),icon=get('intake-consent');
+    if(!box&&!intakeBox)return;
+    if(box){box.checked=false;box.disabled=false;}
+    if(intakeBox){intakeBox.checked=false;intakeBox.disabled=false;}
+    const syncBoxes=(src,dst)=>{if(dst)dst.checked=!!src.checked;AI.refresh();};
+    if(box){box.addEventListener('change',()=>syncBoxes(box,intakeBox));box.addEventListener('input',()=>syncBoxes(box,intakeBox));}
+    if(intakeBox){intakeBox.addEventListener('change',()=>syncBoxes(intakeBox,box));intakeBox.addEventListener('input',()=>syncBoxes(intakeBox,box));}
+    for(const id of ['request','sensitive']){const n=get(id);if(n)n.addEventListener('input',AI.refresh);}
+    const syncConsent=(src,dst)=>{
+      if(dst)dst.checked=!!src.checked;
+      consent=src.checked?preview():'';
+    };
+    if(con)con.onchange=()=>syncConsent(con,icon);
+    if(icon)icon.onchange=()=>syncConsent(icon,con);
+    const chk=get('check-ai-health');if(chk)chk.onclick=AI.verifyConnection;
+    if(BR.CONFIG.turnstileSiteKey){
+      get('challenge').hidden=false;
+      get('challenge').onclick=()=>{
+        const script=document.createElement('script');
+        script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.onload=()=>root.turnstile.render('#widget',{sitekey:BR.CONFIG.turnstileSiteKey,
+          callback:t=>{token=t;AI.refresh();},'expired-callback':()=>{token='';AI.refresh();}});
+        script.onerror=()=>{const st=get('ai-status');if(st)st.textContent='Verification unavailable. Switch off AI to continue.';};
+        document.head.append(script);get('challenge').disabled=true;
+      };
+    }
+    AI.refresh();
+  };
+  if(root.document)document.addEventListener('DOMContentLoaded',AI.init);
+})(globalThis);

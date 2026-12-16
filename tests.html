@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
 <title>BriefReady tests</title>
-<script>(function(){try{var t=localStorage.getItem("briefready.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}})();</script>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<script src="theme-init.js"></script>
 <link rel="stylesheet" href="style.css">
 <style>
-  .t-ok { color: var(--ok-ink); font-weight: 700; } .t-bad { color: var(--bad-ink); font-weight: 700; }
+  .t-ok { color: var(--ok-ink); font-weight: 700; white-space: nowrap; } .t-bad { color: var(--bad-ink); font-weight: 700; white-space: nowrap; }
   .req { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--surface); }
   .req summary { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
   .req ul { margin: 8px 0 0; padding-left: 20px; } .req li { margin: 2px 0; font-size: .92rem; }
   .req .txt { color: var(--muted); font-size: .9rem; margin: 6px 0 0; overflow-wrap: anywhere; }
-  table { border-collapse: collapse; width: 100%; font-size: .92rem; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table { overflow-wrap:anywhere; border-collapse: collapse; width: 100%; font-size: .92rem; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 </style>
 </head>
 <body>
@@ -22,9 +25,9 @@
 </div></header>
 <main class="wrap" id="main" style="padding-top:28px;padding-bottom:40px;display:grid;gap:20px">
   <section class="card">
-    <h3>Summary</h3>
+    <h1>BriefReady test results</h1>
     <div id="summary"></div>
-    <p class="hint">The starter requests were written by the team lead's AI helper to get you going. A01 to A20 are practice requests and H01 to H10 were held back, but their failures were read while fixing v6, so they are now diagnosis data. V01 to V12 were written before the v6 rules and guided them. W01 to W08 are the closest thing to unseen: do not change the word lists to make the W ones pass, and add 50 to 100 real requests from people outside the team. Add your own in testdata.js and run this page again.</p>
+    <p class="hint">Complete combined benchmark across all 68 English &amp; Hinglish requests (42 V8.3 original + 12 V2 + 8 Unseen-v6 + 6 Round 3 = 748 checks), 22 adversarial AI defense cases, and 6 audit regressions. The fixtures are synthetic &amp; AI-assisted verification cases.</p>
   </section>
   <section class="card">
     <h3>1. Labelled requests</h3>
@@ -36,51 +39,21 @@
     <p class="hint">These are replies a careless AI could send. The checks in validator.js must throw each one out, or label it correctly.</p>
     <table><thead><tr><th>Result</th><th>Case</th><th>What happened</th></tr></thead><tbody id="fake"></tbody></table>
   </section>
-  <section class="card">
-    <h3>3. Regression checks</h3>
-    <p class="hint">Checks for semantic support, clause merging, mixed negation, redaction before splitting, conflict clearing, readiness score, and answer processing.</p>
-    <table><thead><tr><th>Result</th><th>Check</th><th>Details</th></tr></thead><tbody id="regression"></tbody></table>
-  </section>
 </main>
 <script src="words.js"></script>
+<script src="privacy.js"></script>
 <script src="rules.js"></script>
 <script src="validator.js"></script>
+<script src="trust.js"></script>
 <script src="questions.js"></script>
+<script src="scope.js"></script>
 <script src="testdata.js"></script>
-<script src="testdata-v2.js"></script>
-<script src="testdata-v3.js"></script>
-<script src="tests.js"></script>
+<script src="qa/round3/testdata-v2.js"></script>
+<script src="qa/round3/testdata-v3.js"></script>
+<script src="qa/round3/testdata-r3.js"></script>
 <script src="api.js"></script>
-<script>
-(function () {
-  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-  var r = BR.runRequestTests(), f = BR.runFakeAiTests(), reg = BR.runRegressionTests ? BR.runRegressionTests() : { results: [], passed: 0, total: 0 };
-  var s = document.getElementById('summary');
-  var langs = Object.keys(r.byLang).map(function (k) { return k + ': ' + r.byLang[k].ok + ' of ' + r.byLang[k].requests + ' requests fully right'; }).join('. ');
-  [ r.requestsOk + ' of ' + r.results.length + ' requests fully right (' + r.passed + ' of ' + r.checks + ' checks). ' + langs + '.',
-    'Wrong Confirmed: ' + r.wrongConfirmed + '.',
-    'Fake AI replies caught: ' + f.passed + ' of ' + f.total + '.',
-    'Regression checks passed: ' + reg.passed + ' of ' + reg.total + '.'
-  ].forEach(function (t) { s.appendChild(el('p', null, t)); });
-
-  var box = document.getElementById('requests');
-  r.results.forEach(function (x) {
-    var d = el('details', 'req'); if (!x.ok) d.open = true;
-    var sm = el('summary'); sm.appendChild(el('span', x.ok ? 't-ok' : 't-bad', x.ok ? 'PASS' : 'FAIL'));
-    sm.appendChild(el('strong', null, x.id + ' (' + x.lang + ')')); sm.appendChild(el('span', null, x.passed + ' of ' + x.total + ' checks'));
-    d.appendChild(sm); d.appendChild(el('p', 'txt', x.text));
-    var ul = el('ul'); x.checks.forEach(function (c) { var li = el('li'); li.appendChild(el('span', c.ok ? 't-ok' : 't-bad', c.ok ? '✓ ' : '✕ ')); li.appendChild(document.createTextNode(c.label + (c.ok || !c.detail ? '' : ' - ' + c.detail))); ul.appendChild(li); });
-    d.appendChild(ul); box.appendChild(d);
-  });
-  var tb = document.getElementById('fake');
-  f.results.forEach(function (x) {
-    var tr = el('tr'); tr.appendChild(el('td', x.ok ? 't-ok' : 't-bad', x.ok ? 'PASS' : 'FAIL')); tr.appendChild(el('td', null, x.id + ' ' + x.name)); tr.appendChild(el('td', null, x.what)); tb.appendChild(tr);
-  });
-  var rb = document.getElementById('regression');
-  if (rb) reg.results.forEach(function (x) {
-    var tr = el('tr'); tr.appendChild(el('td', x.ok ? 't-ok' : 't-bad', x.ok ? 'PASS' : 'FAIL')); tr.appendChild(el('td', null, x.id + ' ' + x.name)); tr.appendChild(el('td', null, x.detail)); rb.appendChild(tr);
-  });
-})();
-</script>
+<script src="tests.js"></script>
+<script src="testdata-full.js"></script>
+<script src="tests-runner.js"></script>
 </body>
 </html>
